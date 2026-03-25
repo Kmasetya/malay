@@ -1,0 +1,802 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart' hide Path;
+import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
+
+// ==================== MODEL DATA ====================
+
+class _RumahSakit {
+  final String nama;
+  final String jarak;
+  final double jarakMeters;
+  final String alamat;
+  final String telepon;
+  final LatLng lokasi;
+
+  const _RumahSakit({
+    required this.nama,
+    required this.jarak,
+    required this.jarakMeters,
+    required this.alamat,
+    required this.telepon,
+    required this.lokasi,
+  });
+}
+
+// ==================== PAGE ====================
+
+class LokasiPage extends StatefulWidget {
+  const LokasiPage({super.key});
+
+  @override
+  State<LokasiPage> createState() => _LokasiPageState();
+}
+
+class _LokasiPageState extends State<LokasiPage> {
+  final TextEditingController _searchController = TextEditingController();
+  final MapController _mapController = MapController();
+  final DraggableScrollableController _sheetController =
+      DraggableScrollableController();
+
+  LatLng? _currentPosition;
+  bool _isLoadingLocation = true;
+  String? _errorMessage;
+
+  List<_RumahSakit> _daftarRumahSakit = [];
+  bool _isLoadingHospitals = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _getCurrentLocation();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _mapController.dispose();
+    _sheetController.dispose();
+    super.dispose();
+  }
+
+  // ===== GET CURRENT GPS LOCATION =====
+  Future<void> _getCurrentLocation() async {
+    try {
+      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        setState(() {
+          _errorMessage = 'Location services are disabled. Please enable GPS.';
+          _isLoadingLocation = false;
+        });
+        return;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          setState(() {
+            _errorMessage = 'Location permission denied.';
+            _isLoadingLocation = false;
+          });
+          return;
+        }
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        setState(() {
+          _errorMessage =
+              'Location permission permanently denied. Please enable it in settings.';
+          _isLoadingLocation = false;
+        });
+        return;
+      }
+
+      Position position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
+      );
+
+      final currentLatLng = LatLng(position.latitude, position.longitude);
+
+      setState(() {
+        _currentPosition = currentLatLng;
+        _isLoadingLocation = false;
+      });
+
+      // Fetch hospitals after getting location
+      _fetchHospitals(currentLatLng);
+    } catch (e) {
+      setState(() {
+        _errorMessage = 'Failed to get location: $e';
+        _isLoadingLocation = false;
+      });
+    }
+  }
+
+  // ===== GET HOSPITALS FROM OVERPASS API =====
+  Future<void> _fetchHospitals(LatLng center) async {
+    setState(() {
+      _isLoadingHospitals = true;
+      _errorMessage = null;
+    });
+
+    try {
+      // Query to find hospitals and clinics within 5km radius
+      final query = '''
+        [out:json];
+        (
+          node["amenity"="hospital"](around:5000, ${center.latitude}, ${center.longitude});
+          node["amenity"="clinic"](around:5000, ${center.latitude}, ${center.longitude});
+          way["amenity"="hospital"](around:5000, ${center.latitude}, ${center.longitude});
+          way["amenity"="clinic"](around:5000, ${center.latitude}, ${center.longitude});
+        );
+        out center;
+      ''';
+
+      final url = Uri.parse('https://overpass-api.de/api/interpreter');
+      final response = await http.post(url, body: query);
+
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        final elements = data['elements'] as List;
+
+        final List<_RumahSakit> fetchedList = [];
+
+        for (var el in elements) {
+          final tags = el['tags'] ?? {};
+          final name = tags['name'] ?? tags['name:en'];
+          if (name == null) continue; // Skip if no name
+
+          final phone = tags['phone'] ?? tags['contact:phone'] ?? 'Tidak tersedia';
+          
+          double lat = el['lat'] ?? el['center']['lat'];
+          double lon = el['lon'] ?? el['center']['lon'];
+          
+          final addressFragments = <String>[];
+          if (tags['addr:street'] != null) addressFragments.add(tags['addr:street']);
+          if (tags['addr:city'] != null) addressFragments.add(tags['addr:city']);
+          final address = addressFragments.isNotEmpty ? addressFragments.join(', ') : 'Alamat lengkap tidak tersedia dari peta';
+
+          final double distanceInMeters = Geolocator.distanceBetween(
+            center.latitude, center.longitude,
+            lat, lon,
+          );
+
+          fetchedList.add(
+            _RumahSakit(
+              nama: name,
+              jarak: '${(distanceInMeters / 1000).toStringAsFixed(2)} KM',
+              jarakMeters: distanceInMeters,
+              alamat: address,
+              telepon: phone,
+              lokasi: LatLng(lat, lon),
+            ),
+          );
+        }
+
+        // Sort by nearest
+        fetchedList.sort((a, b) => a.jarakMeters.compareTo(b.jarakMeters));
+
+        if (mounted) {
+          setState(() {
+            _daftarRumahSakit = fetchedList.take(20).toList();
+            _isLoadingHospitals = false;
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _errorMessage = 'Failed to load hospitals data';
+            _isLoadingHospitals = false;
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Network error: $e';
+          _isLoadingHospitals = false;
+        });
+      }
+    }
+  }
+
+  // ===== RECENTER MAP =====
+  void _recenterMap() {
+    if (_currentPosition != null) {
+      _mapController.move(_currentPosition!, 15.0);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isLoadingLocation) {
+      return const Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CircularProgressIndicator(color: Color(0xFF4285F4)),
+              SizedBox(height: 16),
+              Text(
+                'Getting your location...',
+                style: TextStyle(fontSize: 16, color: Color(0xFF757575)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_errorMessage != null && _currentPosition == null) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(
+                  Icons.location_off_rounded,
+                  size: 64,
+                  color: Color(0xFFB0B0B0),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  _errorMessage!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    color: Color(0xFF757575),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      _isLoadingLocation = true;
+                      _errorMessage = null;
+                    });
+                    _getCurrentLocation();
+                  },
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Try Again'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2D2D2D),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      body: Stack(
+        children: [
+          // ===== FLUTTER MAP =====
+          FlutterMap(
+            mapController: _mapController,
+            options: MapOptions(
+              initialCenter: _currentPosition!,
+              initialZoom: 15.0,
+            ),
+            children: [
+              TileLayer(
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'com.lomba.app',
+              ),
+              MarkerLayer(
+                markers: [
+                  // User location
+                  Marker(
+                    point: _currentPosition!,
+                    width: 60,
+                    height: 60,
+                    child: _buildUserLocationDot(),
+                  ),
+                  // Hospital markers
+                  ..._daftarRumahSakit.map((rs) => Marker(
+                    point: rs.lokasi,
+                    width: 40,
+                    height: 40,
+                    child: const Icon(
+                      Icons.location_on,
+                      color: Color(0xFFE53935), // Red marker
+                      size: 40,
+                    ),
+                  )),
+                ],
+              ),
+            ],
+          ),
+
+          // ===== SEARCH BAR =====
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 12,
+                ),
+                child: Container(
+                  height: 50,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(25),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.08),
+                        blurRadius: 20,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 16),
+                      const Icon(
+                        Icons.search,
+                        color: Color(0xFF9E9E9E),
+                        size: 22,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _searchController,
+                          decoration: const InputDecoration(
+                            hintText: 'Search Maps',
+                            hintStyle: TextStyle(
+                              color: Color(0xFF9E9E9E),
+                              fontSize: 16,
+                              fontWeight: FontWeight.w400,
+                            ),
+                            border: InputBorder.none,
+                            contentPadding: EdgeInsets.zero,
+                            isDense: true,
+                          ),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            color: Color(0xFF2D2D2D),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // ===== MAP CONTROL BUTTONS =====
+          Positioned(
+            right: 16,
+            top: MediaQuery.of(context).padding.top + 80,
+            child: Column(
+              children: [
+                _buildMapControlButton(
+                  icon: Icons.layers_outlined,
+                  onTap: () {},
+                ),
+                const SizedBox(height: 8),
+                _buildMapControlButton(
+                  icon: Icons.navigation_outlined,
+                  onTap: _recenterMap,
+                ),
+              ],
+            ),
+          ),
+
+          // ===== DRAGGABLE BOTTOM SHEET: RUMAH SAKIT TERDEKAT =====
+          DraggableScrollableSheet(
+            controller: _sheetController,
+            initialChildSize: 0.38,
+            minChildSize: 0.13,
+            maxChildSize: 0.85,
+            snap: true,
+            snapSizes: const [0.13, 0.38, 0.85],
+            builder: (context, scrollController) {
+              return Container(
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.only(
+                    topLeft: Radius.circular(20),
+                    topRight: Radius.circular(20),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black12,
+                      blurRadius: 16,
+                      offset: Offset(0, -4),
+                    ),
+                  ],
+                ),
+                child: ListView(
+                  controller: scrollController,
+                  padding: EdgeInsets.zero,
+                  children: [
+                    // Drag handle
+                    Center(
+                      child: Container(
+                        margin: const EdgeInsets.only(top: 12, bottom: 8),
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFDDDDDD),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+
+                    // Header
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE8F5E9),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.local_hospital_rounded,
+                              color: Color(0xFF4CAF50),
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          const Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Rumah Sakit Terdekat',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF1A1A1A),
+                                ),
+                              ),
+                              Text(
+                                'Berdasarkan lokasi Anda saat ini',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF9E9E9E),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_isLoadingHospitals) ...[
+                            // Spacer agar loading di ujung kanan
+                            const Spacer(),
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    const Divider(height: 1, color: Color(0xFFF0F0F0)),
+
+                    // Daftar rumah sakit
+                    if (!_isLoadingHospitals && _daftarRumahSakit.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(32),
+                        child: Center(
+                          child: Text(
+                            'Tidak ditemukan rumah sakit di sekitar Anda (radius 5km).',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Color(0xFF757575)),
+                          ),
+                        ),
+                      )
+                    else
+                      ..._daftarRumahSakit.map(
+                        (rs) => _buildRumahSakitCard(context, rs),
+                      ),
+
+                    const SizedBox(height: 20),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==================== HOSPITAL CARD ====================
+
+  Widget _buildRumahSakitCard(BuildContext context, _RumahSakit rs) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Nama
+              Text(
+                rs.nama,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1A1A1A),
+                ),
+              ),
+              const SizedBox(height: 4),
+
+              // Jarak
+              Row(
+                children: [
+                  const Icon(
+                    Icons.circle,
+                    size: 6,
+                    color: Color(0xFF9E9E9E),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    rs.jarak,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF9E9E9E),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+
+              // Alamat
+              Text(
+                rs.alamat,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFF5A5A5A),
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Tombol Rute & Telepon
+              Row(
+                children: [
+                  // Tombol Rute
+                  _buildActionButton(
+                    icon: Icons.directions_rounded,
+                    label: 'Rute',
+                    bgColor: const Color(0xFF1565C0),
+                    onTap: () {
+                      _mapController.move(rs.lokasi, 16.0);
+                      _sheetController.animateTo(
+                        0.13,
+                        duration: const Duration(milliseconds: 300),
+                        curve: Curves.easeOut,
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 10),
+
+                  // Tombol Telepon
+                  _buildActionButton(
+                    icon: Icons.phone_rounded,
+                    label: 'Telepon',
+                    bgColor: const Color(0xFF2E7D32),
+                    onTap: () {
+                      showDialog(
+                        context: context,
+                        builder: (_) => AlertDialog(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          title: const Text('Hubungi Fasilitas Kesehatan'),
+                          content: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                rs.nama,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.phone_rounded,
+                                    size: 16,
+                                    color: Color(0xFF2E7D32),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    rs.telepon,
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF2E7D32),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text('Tutup'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1, color: Color(0xFFF0F0F0)),
+      ],
+    );
+  }
+
+  Widget _buildActionButton({
+    required IconData icon,
+    required String label,
+    required Color bgColor,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: Colors.white, size: 15),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ==================== USER LOCATION DOT ====================
+
+  Widget _buildUserLocationDot() {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Container(
+          width: 60,
+          height: 60,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xFF4285F4).withOpacity(0.15),
+          ),
+        ),
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xFF4285F4).withOpacity(0.25),
+          ),
+        ),
+        CustomPaint(size: const Size(50, 50), painter: _DirectionConePainter()),
+        Container(
+          width: 16,
+          height: 16,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: const Color(0xFF4285F4),
+            border: Border.all(color: Colors.white, width: 3),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF4285F4).withOpacity(0.4),
+                blurRadius: 8,
+                spreadRadius: 2,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ==================== MAP CONTROL BUTTON ====================
+
+  Widget _buildMapControlButton({
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.08),
+              blurRadius: 10,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Icon(icon, color: const Color(0xFF2D2D2D), size: 22),
+      ),
+    );
+  }
+}
+
+// ==================== DIRECTION CONE PAINTER ====================
+
+class _DirectionConePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final paint = Paint()
+      ..shader = RadialGradient(
+        center: Alignment.center,
+        radius: 0.5,
+        colors: [
+          const Color(0xFF4285F4).withOpacity(0.4),
+          const Color(0xFF4285F4).withOpacity(0.0),
+        ],
+      ).createShader(Rect.fromCircle(center: center, radius: size.width / 2));
+
+    final conePath = Path();
+    conePath.moveTo(center.dx, center.dy - size.height * 0.4);
+    conePath.lineTo(
+      center.dx - size.width * 0.22,
+      center.dy - size.height * 0.05,
+    );
+    conePath.arcToPoint(
+      Offset(center.dx + size.width * 0.22, center.dy - size.height * 0.05),
+      radius: const Radius.circular(14),
+      clockwise: true,
+    );
+    conePath.close();
+    canvas.drawPath(conePath, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
