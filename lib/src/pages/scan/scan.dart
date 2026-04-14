@@ -114,29 +114,18 @@ class _ScanPageState extends State<ScanPage> {
         if (faces.isNotEmpty) {
           final Face face = faces.first;
 
-          // Deteksi Landmark Mulut
-          final leftMouth = face.landmarks[FaceLandmarkType.leftMouth];
-          final rightMouth = face.landmarks[FaceLandmarkType.rightMouth];
+          // Mengambil Kemiringan Muka (Tilt / Roll Z)
+          double faceTiltZ = face.headEulerAngleZ?.abs() ?? 0.0;
 
-          double asymmetryScore = 0.0;
+          asimetryScore = faceTiltZ;
 
-          if (leftMouth != null && rightMouth != null) {
-            // Hitung selisih tinggi (Y) antara bibir kiri dan kanan
-            asymmetryScore =
-                (leftMouth.position.y.toDouble() -
-                        rightMouth.position.y.toDouble())
-                    .abs();
-          }
-
-          asimetryScore = asymmetryScore;
-
-          // Logika sederhana: jika selisih > 5, anggap asimetris (Droop)
-          if (asymmetryScore > 5.0) {
+          // Sesuai permintaan: scan kemiringan muka 20 derajat atau lebih
+          if (faceTiltZ >= 20.0) {
             facialDroop = true;
-            mouthStatus = 'asymmetrical mouth';
+            mouthStatus = 'Tilted >= 20°';
           } else {
             facialDroop = false;
-            mouthStatus = 'normal mouth';
+            mouthStatus = 'Normal';
           }
         } else {
           asimetryScore = 0.0;

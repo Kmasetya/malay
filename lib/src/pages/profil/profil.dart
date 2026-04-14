@@ -2,9 +2,54 @@ import 'package:flutter/material.dart';
 import 'package:lomba/src/pages/obat/obat.dart';
 import 'package:lomba/src/pages/profil/ubah_profil.dart';
 import 'package:lomba/src/pages/obat/minum.dart';
+import 'package:lomba/src/core/database_helper.dart';
+import 'package:lomba/src/core/tutorial_overlay.dart';
+import 'dart:convert';
 
-class ProfilPage extends StatelessWidget {
+
+class ProfilPage extends StatefulWidget {
   const ProfilPage({super.key});
+
+  @override
+  State<ProfilPage> createState() => _ProfilPageState();
+}
+
+class _ProfilPageState extends State<ProfilPage> {
+  String _fullName = "Kama";
+  String _location = "United States, 45 New Avenue, New York";
+  String? _profileImageBase64;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfile();
+
+    // Tampilkan tutorial pop-up (hanya muncul pertama kali)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        TutorialOverlay.showPageTutorial(
+          context: context,
+          pageKey: 'profil',
+          title: 'Pengaturan & Profil',
+          description:
+              'Di halaman Profil, Anda dapat mengubah data diri serta mengatur jadwal Pengingat Minum Air dan Pengingat Minum Obat agar tidak terlewat!',
+          icon: Icons.person_outline_rounded,
+          iconColor: const Color(0xFF67B5C6),
+        );
+      }
+    });
+  }
+
+  Future<void> _loadProfile() async {
+    final profile = await DatabaseHelper.instance.getProfile();
+    setState(() {
+      _fullName = profile.fullName;
+      _location = "${profile.country}, ${profile.address}";
+      _profileImageBase64 = (profile.profileImage == null || profile.profileImage!.isEmpty)
+          ? null
+          : profile.profileImage;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -33,9 +78,11 @@ class ProfilPage extends StatelessWidget {
                 children: [
                   Stack(
                     children: [
-                      const CircleAvatar(
+                      CircleAvatar(
                         radius: 45,
-                        backgroundImage: AssetImage("assets/profile.jpg"),
+                        backgroundImage: _profileImageBase64 != null
+                            ? MemoryImage(base64Decode(_profileImageBase64!)) as ImageProvider
+                            : const AssetImage("assets/profile.jpg"),
                       ),
                       Positioned(
                         bottom: 0,
@@ -53,22 +100,26 @@ class ProfilPage extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(width: 20),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
-                        "Andika Huga",
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _fullName,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                      ),
-                      SizedBox(height: 6),
-                      Text(
-                        "United State, New York",
-                        style: TextStyle(color: Colors.grey, fontSize: 14),
-                      ),
-                    ],
+                        const SizedBox(height: 6),
+                        Text(
+                          _location,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.grey, fontSize: 14),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -82,13 +133,18 @@ class ProfilPage extends StatelessWidget {
               icon: Icons.person_outline,
               title: "Profile information",
               subtitle: "Manage account details",
-              onTap: () {
-                Navigator.push(
+              onTap: () async {
+                final result = await Navigator.push(
                   context,
                   MaterialPageRoute(
                     builder: (context) => const UbahProfilPage(),
                   ),
                 );
+                
+                // Jika dari Edit Profil dikembalikan nilai true (data tersimpan)
+                if (result == true) {
+                  _loadProfile();
+                }
               },
             ),
 
@@ -108,6 +164,7 @@ class ProfilPage extends StatelessWidget {
             ),
             const Divider(),
 
+            /*
             _menuItem(
               context: context,
               icon: Icons.badge_outlined,
@@ -120,6 +177,7 @@ class ProfilPage extends StatelessWidget {
                 );
               },
             ),
+            */
 
             const Divider(),
           ],

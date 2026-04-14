@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:lomba/src/core/navbar.dart';
+import 'package:lomba/src/core/notification_service.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  
+  // Inisialisasi notifikasi lokal
+  await NotificationService.init();
+  
   runApp(const MyApp());
 }
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lomba/src/core/medicine_schedule_service.dart';
 
 class NotifkasiPage extends StatefulWidget {
   const NotifkasiPage({super.key});
@@ -8,68 +9,36 @@ class NotifkasiPage extends StatefulWidget {
 }
 
 class _NotifkasiPageState extends State<NotifkasiPage> {
-  final List<_NotifItem> _notifications = [
-    _NotifItem(
-      icon: Icons.favorite_rounded,
-      iconColor: const Color(0xFFEF5350),
-      iconBg: const Color(0xFFFFE0E0),
-      title: 'Detak Jantung Tidak Normal',
-      body: 'Heart rate Anda terdeteksi 112 Bpm. Harap istirahat sejenak.',
-      time: '08:32',
-      isRead: false,
-      isToday: true,
-    ),
-    _NotifItem(
-      icon: Icons.medication_rounded,
-      iconColor: const Color(0xFF42A5F5),
-      iconBg: const Color(0xFFE3F2FD),
-      title: 'Pengingat Minum Obat',
-      body: 'Waktunya minum obat pagi Anda. Jangan sampai terlewat!',
-      time: '07:00',
-      isRead: false,
-      isToday: true,
-    ),
-    _NotifItem(
-      icon: Icons.fitness_center_rounded,
-      iconColor: const Color(0xFFFF9B57),
-      iconBg: const Color(0xFFFFF0E6),
-      title: 'Hasil Hand Grip Strength',
-      body: 'Data kekuatan genggaman tangan Anda telah diperbarui.',
-      time: '06:15',
-      isRead: true,
-      isToday: true,
-    ),
-    _NotifItem(
-      icon: Icons.water_drop_rounded,
-      iconColor: const Color(0xFF42A5F5),
-      iconBg: const Color(0xFFE3F2FD),
-      title: 'Tekanan Darah Normal',
-      body: 'Tekanan darah Anda 102/72 mmHg. Tetap jaga pola hidup sehat.',
-      time: 'Kemarin',
-      isRead: true,
-      isToday: false,
-    ),
-    _NotifItem(
-      icon: Icons.location_on_rounded,
-      iconColor: const Color(0xFF66BB6A),
-      iconBg: const Color(0xFFE8F5E9),
-      title: 'Klinik Terdekat Ditemukan',
-      body: 'Ada 3 klinik dalam radius 2 km dari lokasi Anda.',
-      time: 'Kemarin',
-      isRead: true,
-      isToday: false,
-    ),
-    _NotifItem(
-      icon: Icons.history_rounded,
-      iconColor: const Color(0xFF9C27B0),
-      iconBg: const Color(0xFFF3E5F5),
-      title: 'Laporan Mingguan Siap',
-      body: 'Laporan kesehatan minggu ini telah tersedia. Tap untuk melihat.',
-      time: '2 hari lalu',
-      isRead: true,
-      isToday: false,
-    ),
-  ];
+  final List<_NotifItem> _notifications = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMedicineAlarms();
+  }
+
+  Future<void> _loadMedicineAlarms() async {
+    final schedules = await MedicineScheduleService.getSchedules();
+    if (schedules.isNotEmpty) {
+      final List<_NotifItem> alarmNotifs = schedules.map((s) {
+        final isMinumStyle = s.type == 'minum';
+        return _NotifItem(
+          icon: isMinumStyle ? Icons.water_drop_rounded : Icons.medication_rounded,
+          iconColor: isMinumStyle ? const Color(0xFF29B6F6) : const Color(0xFF42A5F5),
+          iconBg: const Color(0xFFE3F2FD),
+          title: isMinumStyle ? 'Pengingat Minum - ${s.label}' : 'Pengingat Obat - ${s.label}',
+          body: 'Waktunya minum ${isMinumStyle ? 'sesuai jadwal at' : 'obat at'} ${s.time}. Jangan sampai terlewat!',
+          time: s.time,
+          isRead: s.isTaken,
+          isToday: true,
+        );
+      }).toList();
+
+      setState(() {
+        _notifications.insertAll(0, alarmNotifs);
+      });
+    }
+  }
 
   int get _unreadCount => _notifications.where((n) => !n.isRead).length;
 

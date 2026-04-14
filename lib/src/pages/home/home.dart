@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'dart:math';
 import 'package:lomba/src/pages/home/notifkasi.dart';
+import 'package:lomba/src/core/medicine_schedule_service.dart';
+import 'package:lomba/src/core/tutorial_overlay.dart';
+
+import 'package:lomba/src/core/tutorial_keys.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -54,6 +58,7 @@ class _HomePageState extends State<HomePage>
           children: [
             // ===== HEADER (FIXED / NOT SCROLLABLE) =====
             Padding(
+              key: TutorialKeys.headerKey,
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
               child: _buildHeader(),
             ),
@@ -77,7 +82,10 @@ class _HomePageState extends State<HomePage>
                       ),
                     ),
                     const SizedBox(height: 12),
-                    _buildMedicationCards(),
+                    Container(
+                      key: TutorialKeys.medicationKey,
+                      child: _buildMedicationCards(),
+                    ),
                     const SizedBox(height: 24),
 
                     // ===== HAND GRIP STRENGTH =====
@@ -90,7 +98,10 @@ class _HomePageState extends State<HomePage>
                       ),
                     ),
                     const SizedBox(height: 12),
-                    _buildHandGripSection(),
+                    Container(
+                      key: TutorialKeys.handGripKey,
+                      child: _buildHandGripSection(),
+                    ),
                     const SizedBox(height: 24),
 
                     // ===== REMINDER =====
@@ -103,7 +114,10 @@ class _HomePageState extends State<HomePage>
                       ),
                     ),
                     const SizedBox(height: 12),
-                    _buildReminderCard(),
+                    Container(
+                      key: TutorialKeys.reminderKey,
+                      child: _buildReminderSection(),
+                    ),
                     const SizedBox(height: 20),
                   ],
                 ),
@@ -117,27 +131,40 @@ class _HomePageState extends State<HomePage>
 
   // ==================== HEADER ====================
   Widget _buildHeader() {
+    final now = DateTime.now();
+    final List<String> monthNames = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'
+    ];
+    final String currentDateStr = '${monthNames[now.month - 1]} ${now.day}, ${now.year}';
+
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Health Overview',
-              style: TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF2D2D2D),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Health Overview',
+                style: TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF2D2D2D),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-            ),
-            SizedBox(height: 4),
-            Text(
-              'February 1, 2026',
-              style: TextStyle(fontSize: 14, color: Color(0xFF9E9E9E)),
-            ),
-          ],
+              const SizedBox(height: 4),
+              Text(
+                currentDateStr,
+                style: const TextStyle(fontSize: 14, color: Color(0xFF9E9E9E)),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
         ),
         Row(
           children: [
@@ -159,6 +186,7 @@ class _HomePageState extends State<HomePage>
             const SizedBox(width: 10),
             // Notification icon
             GestureDetector(
+              key: TutorialKeys.notifKey,
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const NotifkasiPage()),
@@ -536,8 +564,73 @@ class _HomePageState extends State<HomePage>
     );
   }
 
+  int _timeToMinutes(String timeStr) {
+    if (timeStr.isEmpty) return 0;
+    final parts = timeStr.trim().split(' ');
+    if (parts.length != 2) return 0;
+    final timeParts = parts[0].split(':');
+    if (timeParts.length != 2) return 0;
+    
+    int h = int.tryParse(timeParts[0]) ?? 0;
+    final int m = int.tryParse(timeParts[1]) ?? 0;
+    
+    if (parts[1].toUpperCase() == 'PM' && h != 12) h += 12;
+    if (parts[1].toUpperCase() == 'AM' && h == 12) h = 0;
+    
+    return h * 60 + m;
+  }
+
   // ==================== REMINDER ====================
-  Widget _buildReminderCard() {
+  Widget _buildReminderSection() {
+    return FutureBuilder<List<MedicineSchedule>>(
+      future: MedicineScheduleService.getSchedules(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        
+        final schedules = snapshot.data ?? [];
+        if (schedules.isEmpty) {
+          return _buildSingleReminderCard(null);
+        }
+
+        // Urutkan jadwal berdasarkan waktu
+        schedules.sort((a, b) => _timeToMinutes(a.time).compareTo(_timeToMinutes(b.time)));
+
+        return Column(
+          children: schedules.map((s) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _buildSingleReminderCard(s),
+            );
+          }).toList(),
+        );
+      },
+    );
+  }
+
+  Widget _buildSingleReminderCard(MedicineSchedule? schedule) {
+    final titleText = schedule != null
+        ? 'Jadwal minum ${schedule.type == 'minum' ? 'sesuai jadwal' : 'obat'} - ${schedule.label} pada jam ${schedule.time}. Pastikan Anda mengonsumsinya tepat waktu agar manfaatnya tetap optimal.'
+        : 'Waktunya minum obat sesuai jadwal. Pastikan Anda mengonsumsinya tepat waktu agar manfaatnya tetap optimal dan kondisi kesehatan tetap terjaga.';
+    
+    final isTaken = schedule?.isTaken ?? false;
+    
+    final now = DateTime.now();
+    final currentMinutes = now.hour * 60 + now.minute;
+    final scheduleMinutes = schedule != null ? _timeToMinutes(schedule.time) : 0;
+    // Anggap sudah masuk waktu jika waktu sekarang >= waktu jadwal
+    final bool isTime = schedule == null || currentMinutes >= scheduleMinutes;
+
+    String buttonText = 'Tekan jika sudah minum obat';
+    if (schedule != null) {
+      if (isTaken) {
+        buttonText = 'Sudah diminum';
+      } else if (!isTime) {
+        buttonText = 'Tunggu jadwal (${schedule.time})';
+      }
+    }
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -561,43 +654,63 @@ class _HomePageState extends State<HomePage>
               Container(
                 width: 40,
                 height: 40,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFE3F2FD),
+                decoration: BoxDecoration(
+                  color: isTaken
+                      ? const Color(0xFFE8F5E9)
+                      : const Color(0xFFE3F2FD),
                   shape: BoxShape.circle,
                 ),
-                child: const Center(
-                  child: Text('💊', style: TextStyle(fontSize: 18)),
+                child: Center(
+                  child: Icon(
+                    schedule?.type == 'minum'
+                        ? Icons.water_drop_rounded
+                        : Icons.medication_rounded,
+                    color: isTaken
+                        ? const Color(0xFF4CAF50)
+                        : const Color(0xFF42A5F5),
+                    size: 20,
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
               // Button
               Expanded(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF2D2D2D),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: const Text(
-                    'Tekan jika sudah minum obat',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
+                child: GestureDetector(
+                  onTap: () async {
+                    if (schedule != null) {
+                      await MedicineScheduleService.toggleTaken(schedule.id);
+                      setState(() {});
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
                     ),
-                    textAlign: TextAlign.center,
+                    decoration: BoxDecoration(
+                      color: isTaken
+                          ? const Color(0xFF4CAF50)
+                          : const Color(0xFF2D2D2D),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      buttonText,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 16),
-          const Text(
-            'Waktunya minum obat sesuai jadwal. Pastikan Anda mengonsumsinya tepat waktu agar manfaatnya tetap optimal dan kondisi kesehatan tetap terjaga.',
-            style: TextStyle(
+          Text(
+            titleText,
+            style: const TextStyle(
               fontSize: 13,
               height: 1.5,
               color: Color(0xFF757575),

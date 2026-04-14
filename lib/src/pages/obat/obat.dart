@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:lomba/src/pages/obat/atur_jam.dart';
+import 'package:lomba/src/pages/obat/jadwal_alarm.dart';
 
 class ObatPage extends StatelessWidget {
   const ObatPage({super.key});
@@ -7,9 +7,9 @@ class ObatPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final List<Map<String, dynamic>> daftarObat = [
-      {'label': '1 Kali Sehari', 'frekuensi': 1},
-      {'label': '2 Kali Sehari', 'frekuensi': 2},
-      {'label': '3 Kali Sehari', 'frekuensi': 3},
+      {'label': '1 Kali Sehari', 'frekuensi': 1, 'interval': '24 jam sekali'},
+      {'label': '2 Kali Sehari', 'frekuensi': 2, 'interval': 'Setiap 12 jam sekali'},
+      {'label': '3 Kali Sehari', 'frekuensi': 3, 'interval': 'Setiap 8 jam sekali'},
     ];
 
     return Scaffold(
@@ -59,6 +59,7 @@ class ObatPage extends StatelessWidget {
                 return _ObatListItem(
                   label: obat['label'],
                   frekuensi: obat['frekuensi'],
+                  interval: obat['interval'],
                 );
               },
             ),
@@ -72,8 +73,9 @@ class ObatPage extends StatelessWidget {
 class _ObatListItem extends StatelessWidget {
   final String label;
   final int frekuensi;
+  final String interval;
 
-  const _ObatListItem({required this.label, required this.frekuensi});
+  const _ObatListItem({required this.label, required this.frekuensi, required this.interval});
 
   @override
   Widget build(BuildContext context) {
@@ -82,7 +84,12 @@ class _ObatListItem extends StatelessWidget {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (context) => AturJamPage(title: 'Jam Obat - $label'),
+            builder: (context) => JadwalAlarmPage(
+              title: 'Alarm',
+              label: label,
+              type: 'obat',
+              frekuensi: frekuensi,
+            ),
           ),
         );
       },
@@ -162,9 +169,9 @@ class _ObatListItem extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
-                    'Tambahkan obat',
-                    style: TextStyle(fontSize: 13, color: Color(0xFF9E9E9E)),
+                  Text(
+                    interval,
+                    style: const TextStyle(fontSize: 13, color: Color(0xFF9E9E9E)),
                   ),
                 ],
               ),

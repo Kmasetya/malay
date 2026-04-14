@@ -4,6 +4,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
+import 'package:lomba/src/core/tutorial_overlay.dart';
 
 // ==================== MODEL DATA ====================
 
@@ -47,10 +48,30 @@ class _LokasiPageState extends State<LokasiPage> {
   List<_RumahSakit> _daftarRumahSakit = [];
   bool _isLoadingHospitals = false;
 
+  // Route state
+  List<LatLng> _routePoints = [];
+  bool _isLoadingRoute = false;
+  _RumahSakit? _selectedHospital;
+
   @override
   void initState() {
     super.initState();
     _getCurrentLocation();
+
+    // Tampilkan tutorial pop-up (hanya muncul pertama kali)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        TutorialOverlay.showPageTutorial(
+          context: context,
+          pageKey: 'lokasi',
+          title: 'Fitur Cari Lokasi',
+          description:
+              'Aplikasi akan mencari daftar Rumah Sakit dan Klinik terdekat dalam radius 10 KM.\n\nKlik "Rute" untuk melihat panduan jalan langsung di peta!',
+          icon: Icons.location_on_rounded,
+          iconColor: const Color(0xFFE53935),
+        );
+      }
+    });
   }
 
   @override
@@ -125,41 +146,72 @@ class _LokasiPageState extends State<LokasiPage> {
     });
 
     try {
-      // Query to find hospitals and clinics within 5km radius
+      // Query untuk mencari rumah sakit, klinik, puskesmas, dan apotek dalam radius 15km
       final query = '''
-        [out:json];
-        (
-          node["amenity"="hospital"](around:5000, ${center.latitude}, ${center.longitude});
-          node["amenity"="clinic"](around:5000, ${center.latitude}, ${center.longitude});
-          way["amenity"="hospital"](around:5000, ${center.latitude}, ${center.longitude});
-          way["amenity"="clinic"](around:5000, ${center.latitude}, ${center.longitude});
-        );
-        out center;
-      ''';
+[out:json][timeout:30];
+(
+  nwr["amenity"="hospital"](around:15000, ${center.latitude}, ${center.longitude});
+  nwr["amenity"="clinic"](around:15000, ${center.latitude}, ${center.longitude});
+  nwr["amenity"="doctors"](around:15000, ${center.latitude}, ${center.longitude});
+  nwr["amenity"="pharmacy"](around:15000, ${center.latitude}, ${center.longitude});
+  nwr["healthcare"](around:15000, ${center.latitude}, ${center.longitude});
+);
+out center;
+      '''.trim();
 
       final url = Uri.parse('https://overpass-api.de/api/interpreter');
-      final response = await http.post(url, body: query);
+      // Kirim sebagai form-encoded POST (wajib untuk Overpass API di web/Chrome)
+      final response = await http.post(
+        url,
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: 'data=${Uri.encodeComponent(query)}',
+      );
+
+      debugPrint('Overpass API status: ${response.statusCode}');
+      debugPrint('Overpass API body length: ${response.body.length}');
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         final elements = data['elements'] as List;
 
+        debugPrint('Found ${elements.length} elements from Overpass API');
+
         final List<_RumahSakit> fetchedList = [];
+        // Track unique names untuk hindari duplikat
+        final Set<String> seenNames = {};
 
         for (var el in elements) {
           final tags = el['tags'] ?? {};
-          final name = tags['name'] ?? tags['name:en'];
-          if (name == null) continue; // Skip if no name
+          final name = tags['name'] ?? tags['name:en'] ?? tags['name:id'];
+          if (name == null) continue; // Skip jika tidak ada nama
+
+          // Skip duplikat
+          if (seenNames.contains(name.toString().toLowerCase())) continue;
+          seenNames.add(name.toString().toLowerCase());
 
           final phone = tags['phone'] ?? tags['contact:phone'] ?? 'Tidak tersedia';
           
-          double lat = el['lat'] ?? el['center']['lat'];
-          double lon = el['lon'] ?? el['center']['lon'];
+          // Ambil koordinat (berbeda format untuk node vs way/relation)
+          double? lat;
+          double? lon;
+          
+          if (el['lat'] != null && el['lon'] != null) {
+            lat = (el['lat'] as num).toDouble();
+            lon = (el['lon'] as num).toDouble();
+          } else if (el['center'] != null) {
+            lat = (el['center']['lat'] as num).toDouble();
+            lon = (el['center']['lon'] as num).toDouble();
+          }
+          
+          if (lat == null || lon == null) continue;
           
           final addressFragments = <String>[];
           if (tags['addr:street'] != null) addressFragments.add(tags['addr:street']);
           if (tags['addr:city'] != null) addressFragments.add(tags['addr:city']);
-          final address = addressFragments.isNotEmpty ? addressFragments.join(', ') : 'Alamat lengkap tidak tersedia dari peta';
+          if (tags['addr:full'] != null) addressFragments.add(tags['addr:full']);
+          final address = addressFragments.isNotEmpty 
+              ? addressFragments.join(', ') 
+              : 'Alamat lengkap tidak tersedia dari peta';
 
           final double distanceInMeters = Geolocator.distanceBetween(
             center.latitude, center.longitude,
@@ -178,8 +230,10 @@ class _LokasiPageState extends State<LokasiPage> {
           );
         }
 
-        // Sort by nearest
+        // Sort berdasarkan terdekat
         fetchedList.sort((a, b) => a.jarakMeters.compareTo(b.jarakMeters));
+
+        debugPrint('Total rumah sakit ditemukan: ${fetchedList.length}');
 
         if (mounted) {
           setState(() {
@@ -188,26 +242,112 @@ class _LokasiPageState extends State<LokasiPage> {
           });
         }
       } else {
+        debugPrint('Overpass API error: ${response.statusCode} - ${response.body}');
         if (mounted) {
           setState(() {
-            _errorMessage = 'Failed to load hospitals data';
+            _errorMessage = 'Gagal memuat data rumah sakit (${response.statusCode})';
             _isLoadingHospitals = false;
           });
         }
       }
     } catch (e) {
+      debugPrint('Fetch hospitals error: $e');
       if (mounted) {
         setState(() {
-          _errorMessage = 'Network error: $e';
+          _errorMessage = 'Kesalahan jaringan: $e';
           _isLoadingHospitals = false;
         });
       }
     }
   }
 
+  // ===== FETCH ROUTE FROM OSRM =====
+  Future<void> _fetchRoute(_RumahSakit hospital) async {
+    if (_currentPosition == null) return;
+
+    setState(() {
+      _isLoadingRoute = true;
+      _selectedHospital = hospital;
+    });
+
+    try {
+      final start = _currentPosition!;
+      final end = hospital.lokasi;
+
+      // OSRM free routing API
+      final url = Uri.parse(
+        'https://router.project-osrm.org/route/v1/driving/'
+        '${start.longitude},${start.latitude};'
+        '${end.longitude},${end.latitude}'
+        '?overview=full&geometries=geojson',
+      );
+
+      final response = await http.get(url);
+
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        final routes = data['routes'] as List;
+
+        if (routes.isNotEmpty) {
+          final geometry = routes[0]['geometry'];
+          final coordinates = geometry['coordinates'] as List;
+
+          final points = coordinates.map<LatLng>((coord) {
+            return LatLng(
+              (coord[1] as num).toDouble(),
+              (coord[0] as num).toDouble(),
+            );
+          }).toList();
+
+          if (mounted) {
+            setState(() {
+              _routePoints = points;
+              _isLoadingRoute = false;
+            });
+
+            // Zoom to fit route
+            final bounds = LatLngBounds.fromPoints([start, end]);
+            _mapController.fitCamera(
+              CameraFit.bounds(
+                bounds: bounds,
+                padding: const EdgeInsets.all(80),
+              ),
+            );
+
+            // Minimize bottom sheet
+            _sheetController.animateTo(
+              0.13,
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOut,
+            );
+          }
+        }
+      } else {
+        debugPrint('OSRM error: ${response.statusCode}');
+        if (mounted) {
+          setState(() => _isLoadingRoute = false);
+        }
+      }
+    } catch (e) {
+      debugPrint('Route error: $e');
+      if (mounted) {
+        setState(() => _isLoadingRoute = false);
+      }
+    }
+  }
+
+  // ===== CLEAR ROUTE =====
+  void _clearRoute() {
+    setState(() {
+      _routePoints = [];
+      _selectedHospital = null;
+    });
+  }
+
   // ===== RECENTER MAP =====
   void _recenterMap() {
     if (_currentPosition != null) {
+      _clearRoute();
       _mapController.move(_currentPosition!, 15.0);
     }
   }
@@ -296,9 +436,20 @@ class _LokasiPageState extends State<LokasiPage> {
             ),
             children: [
               TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                urlTemplate: 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
                 userAgentPackageName: 'com.lomba.app',
               ),
+              // Route polyline
+              if (_routePoints.isNotEmpty)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _routePoints,
+                      strokeWidth: 5.0,
+                      color: const Color(0xFF1565C0),
+                    ),
+                  ],
+                ),
               MarkerLayer(
                 markers: [
                   // User location
@@ -313,9 +464,11 @@ class _LokasiPageState extends State<LokasiPage> {
                     point: rs.lokasi,
                     width: 40,
                     height: 40,
-                    child: const Icon(
+                    child: Icon(
                       Icons.location_on,
-                      color: Color(0xFFE53935), // Red marker
+                      color: _selectedHospital?.nama == rs.nama
+                          ? const Color(0xFF1565C0) // Blue for selected
+                          : const Color(0xFFE53935), // Red for others
                       size: 40,
                     ),
                   )),
@@ -505,7 +658,7 @@ class _LokasiPageState extends State<LokasiPage> {
                         padding: EdgeInsets.all(32),
                         child: Center(
                           child: Text(
-                            'Tidak ditemukan rumah sakit di sekitar Anda (radius 5km).',
+                            'Tidak ditemukan rumah sakit di sekitar Anda (radius 10km).',
                             textAlign: TextAlign.center,
                             style: TextStyle(color: Color(0xFF757575)),
                           ),
@@ -584,16 +737,15 @@ class _LokasiPageState extends State<LokasiPage> {
                 children: [
                   // Tombol Rute
                   _buildActionButton(
-                    icon: Icons.directions_rounded,
-                    label: 'Rute',
+                    icon: _isLoadingRoute && _selectedHospital?.nama == rs.nama
+                        ? Icons.hourglass_top_rounded
+                        : Icons.directions_rounded,
+                    label: _isLoadingRoute && _selectedHospital?.nama == rs.nama
+                        ? 'Memuat...'
+                        : 'Rute',
                     bgColor: const Color(0xFF1565C0),
                     onTap: () {
-                      _mapController.move(rs.lokasi, 16.0);
-                      _sheetController.animateTo(
-                        0.13,
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeOut,
-                      );
+                      _fetchRoute(rs);
                     },
                   ),
                   const SizedBox(width: 10),

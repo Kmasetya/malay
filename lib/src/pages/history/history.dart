@@ -1,7 +1,56 @@
 import 'package:flutter/material.dart';
+import 'package:lomba/src/core/database_helper.dart';
+import 'package:lomba/src/models/scan_result_model.dart';
 
-class HistoryPage extends StatelessWidget {
+class HistoryPage extends StatefulWidget {
   const HistoryPage({super.key});
+
+  @override
+  State<HistoryPage> createState() => _HistoryPageState();
+}
+
+class _HistoryPageState extends State<HistoryPage> {
+  List<ScanResultModel> _scanResults = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    final results = await DatabaseHelper.instance.getScanResults();
+    if (mounted) {
+      setState(() {
+        _scanResults = results;
+        _isLoading = false;
+      });
+    }
+  }
+
+  /// Group scan results by date
+  Map<String, List<ScanResultModel>> _groupByDate(List<ScanResultModel> results) {
+    final Map<String, List<ScanResultModel>> grouped = {};
+    for (final r in results) {
+      final date = r.createdAt.length >= 10 ? r.createdAt.substring(0, 10) : r.createdAt;
+      grouped.putIfAbsent(date, () => []).add(r);
+    }
+    return grouped;
+  }
+
+  String _formatDate(String isoDate) {
+    try {
+      final dt = DateTime.parse(isoDate);
+      final months = [
+        '', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+        'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+      ];
+      return '${dt.day} ${months[dt.month]}';
+    } catch (_) {
+      return isoDate;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,74 +96,59 @@ class HistoryPage extends StatelessWidget {
               ),
             ),
 
-            // ===== SCROLLABLE CONTENT =====
+            // ===== CONTENT =====
             Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // ===== 17 DESEMBER =====
-                    _buildDateHeader('17 Desember'),
-                    const SizedBox(height: 12),
-                    _buildHistoryCard(
-                      label: 'Oxygen Saturation',
-                      labelColor: const Color(0xFFFFF0E6),
-                      labelBgColor: const Color(0xFFFF9800),
-                      value: '95',
-                      unit: '%',
-                      status: 'Normal',
-                      description:
-                          'Kadar oksigen Anda berada dalam rentang normal. Pertahankan gaya hidup sehat untuk menjaga kondisi ini tetap stabil.',
-                      cardBgColor: const Color(0xFFFFF5ED),
-                    ),
-                    const SizedBox(height: 12),
-                    _buildHistoryCard(
-                      label: 'Heart Rate',
-                      labelColor: Colors.white,
-                      labelBgColor: const Color(0xFFEF5350),
-                      value: '98',
-                      unit: 'Bpm',
-                      status: 'Normal',
-                      description:
-                          'Denyut jantung Anda berada dalam rentang normal. Pertahankan gaya hidup sehat untuk menjaga kondisi ini tetap stabil.',
-                      cardBgColor: const Color(0xFFFFF5ED),
-                    ),
-                    const SizedBox(height: 28),
-
-                    // ===== 16 DESEMBER =====
-                    _buildDateHeader('16 Desember'),
-                    const SizedBox(height: 12),
-                    _buildHistoryCard(
-                      label: 'Oxygen Saturation',
-                      labelColor: const Color(0xFFFFF0E6),
-                      labelBgColor: const Color(0xFFFF9800),
-                      value: '95',
-                      unit: '%',
-                      status: 'Normal',
-                      description:
-                          'Kadar oksigen Anda berada dalam rentang normal. Pertahankan gaya hidup sehat untuk menjaga kondisi ini tetap stabil.',
-                      cardBgColor: const Color(0xFFFFF5ED),
-                    ),
-                    const SizedBox(height: 12),
-                    _buildHistoryCard(
-                      label: 'Heart Rate',
-                      labelColor: Colors.white,
-                      labelBgColor: const Color(0xFFEF5350),
-                      value: '98',
-                      unit: 'Bpm',
-                      status: 'Normal',
-                      description:
-                          'Denyut jantung Anda berada dalam rentang normal. Pertahankan gaya hidup sehat untuk menjaga kondisi ini tetap stabil.',
-                      cardBgColor: const Color(0xFFFFF5ED),
-                    ),
-                    const SizedBox(height: 20),
-                  ],
-                ),
-              ),
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _scanResults.isEmpty
+                      ? const Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.history, size: 64, color: Color(0xFFCCCCCC)),
+                              SizedBox(height: 12),
+                              Text(
+                                'Belum ada riwayat scan',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  color: Color(0xFF9E9E9E),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : RefreshIndicator(
+                          onRefresh: _loadData,
+                          child: _buildScanHistoryList(),
+                        ),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildScanHistoryList() {
+    final grouped = _groupByDate(_scanResults);
+    final dates = grouped.keys.toList();
+
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (int i = 0; i < dates.length; i++) ...[
+            _buildDateHeader(_formatDate(dates[i])),
+            const SizedBox(height: 12),
+            for (final scan in grouped[dates[i]]!) ...[
+              _buildScanCard(scan),
+              const SizedBox(height: 12),
+            ],
+            if (i < dates.length - 1) const SizedBox(height: 16),
+          ],
+          const SizedBox(height: 20),
+        ],
       ),
     );
   }
@@ -131,22 +165,18 @@ class HistoryPage extends StatelessWidget {
     );
   }
 
-  // ===== HISTORY CARD =====
-  Widget _buildHistoryCard({
-    required String label,
-    required Color labelColor,
-    required Color labelBgColor,
-    required String value,
-    required String unit,
-    required String status,
-    required String description,
-    required Color cardBgColor,
-  }) {
+  // ===== SCAN RESULT CARD =====
+  Widget _buildScanCard(ScanResultModel scan) {
+    final bool isDroop = scan.facialDroop;
+    final Color cardBg = isDroop ? const Color(0xFFFFF0E6) : const Color(0xFFE8F5E9);
+    final Color statusBg = isDroop ? const Color(0xFFFF9800) : const Color(0xFF4CAF50);
+    final String statusText = isDroop ? 'Perhatian' : 'Normal';
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: cardBgColor,
+        color: cardBg,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Column(
@@ -156,26 +186,26 @@ class HistoryPage extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             decoration: BoxDecoration(
-              color: labelBgColor,
+              color: const Color(0xFF2D2D2D),
               borderRadius: BorderRadius.circular(20),
             ),
-            child: Text(
-              label,
+            child: const Text(
+              'Face Scan',
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: labelColor,
+                color: Colors.white,
               ),
             ),
           ),
           const SizedBox(height: 14),
 
-          // Value + Unit + Status badge
+          // Value + Status badge
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                value,
+                scan.asimetryScore.toStringAsFixed(1),
                 style: const TextStyle(
                   fontSize: 32,
                   fontWeight: FontWeight.w700,
@@ -183,11 +213,11 @@ class HistoryPage extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 6),
                 child: Text(
-                  unit,
-                  style: const TextStyle(
+                  '°',
+                  style: TextStyle(
                     fontSize: 14,
                     color: Color(0xFF9E9E9E),
                   ),
@@ -200,11 +230,11 @@ class HistoryPage extends StatelessWidget {
                   vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF4CAF50),
+                  color: statusBg,
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
-                  status,
+                  statusText,
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -218,7 +248,7 @@ class HistoryPage extends StatelessWidget {
 
           // Description
           Text(
-            description,
+            'Kemiringan wajah: ${scan.asimetryScore.toStringAsFixed(1)}° — ${scan.mouthStatus}',
             style: const TextStyle(
               fontSize: 14,
               height: 1.5,

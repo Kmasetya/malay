@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'dart:io';
-import 'package:lomba/src/core/navbar.dart';
+import 'package:lomba/src/core/database_helper.dart';
+import 'package:lomba/src/models/scan_result_model.dart';
 
-class HasilScanPage extends StatelessWidget {
+class HasilScanPage extends StatefulWidget {
   final String? imagePath;
   final double? asimetryScore;
   final bool? facialDroop;
@@ -17,6 +18,29 @@ class HasilScanPage extends StatelessWidget {
   });
 
   @override
+  State<HasilScanPage> createState() => _HasilScanPageState();
+}
+
+class _HasilScanPageState extends State<HasilScanPage> {
+  @override
+  void initState() {
+    super.initState();
+    _saveScanResult();
+  }
+
+  Future<void> _saveScanResult() async {
+    await DatabaseHelper.instance.insertScanResult(
+      ScanResultModel(
+        imagePath: widget.imagePath,
+        asimetryScore: widget.asimetryScore ?? 0.0,
+        facialDroop: widget.facialDroop ?? false,
+        mouthStatus: widget.mouthStatus ?? '',
+        createdAt: DateTime.now().toIso8601String(),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(
@@ -26,13 +50,13 @@ class HasilScanPage extends StatelessWidget {
         children: [
           // 1. Gambar Hasil Scan
           SizedBox.expand(
-            child: imagePath != null
-                ? (imagePath!.startsWith('http') ||
-                          imagePath!.startsWith('blob'))
-                      ? Image.network(imagePath!, fit: BoxFit.cover)
-                      : Image.file(File(imagePath!), fit: BoxFit.cover)
+            child: widget.imagePath != null
+                ? (widget.imagePath!.startsWith('http') ||
+                          widget.imagePath!.startsWith('blob'))
+                      ? Image.network(widget.imagePath!, fit: BoxFit.cover)
+                      : Image.file(File(widget.imagePath!), fit: BoxFit.cover)
                 : Image.network(
-                    'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?q=80&w=1287&auto=format&fit=crop', // Placeholder foto
+                    'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?q=80&w=1287&auto=format&fit=crop',
                     fit: BoxFit.cover,
                   ),
           ),
@@ -119,7 +143,7 @@ class HasilScanPage extends StatelessWidget {
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              mouthStatus ?? 'normal mouth structure',
+                              widget.mouthStatus ?? 'normal mouth structure',
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 12,
@@ -144,7 +168,7 @@ class HasilScanPage extends StatelessWidget {
                               child: Column(
                                 children: [
                                   const Text(
-                                    'Score Asimetry',
+                                    'Kemiringan Muka',
                                     style: TextStyle(
                                       color: Colors.white,
                                       fontSize: 12,
@@ -155,10 +179,19 @@ class HasilScanPage extends StatelessWidget {
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
                                       Text(
-                                        asimetryScore != null
-                                            ? asimetryScore!.toStringAsFixed(1)
+                                        widget.asimetryScore != null
+                                            ? widget.asimetryScore!.toStringAsFixed(1)
                                             : '0.0',
                                         style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      const Text(
+                                        '°', // Simbol derajat
+                                        style: TextStyle(
                                           color: Colors.white,
                                           fontSize: 20,
                                           fontWeight: FontWeight.bold,
@@ -178,7 +211,7 @@ class HasilScanPage extends StatelessWidget {
                           ),
                           const SizedBox(width: 16),
 
-                          // Right Card: Facial Droop
+                          // Right Card: Muka Terdeteksi
                           Expanded(
                             child: Container(
                               padding: const EdgeInsets.symmetric(vertical: 20),
@@ -189,7 +222,7 @@ class HasilScanPage extends StatelessWidget {
                               child: Column(
                                 children: [
                                   const Text(
-                                    'Facial Droop',
+                                    'Muka Terdeteksi',
                                     style: TextStyle(
                                       color: Colors.white,
                                       fontSize: 12,
@@ -197,11 +230,11 @@ class HasilScanPage extends StatelessWidget {
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    facialDroop == true ? 'True' : 'False',
+                                    (widget.mouthStatus != 'no face detected' && widget.mouthStatus != 'web not supported') ? 'True' : 'False',
                                     style: TextStyle(
-                                      color: facialDroop == true
-                                          ? Colors.red
-                                          : Colors.green,
+                                      color: (widget.mouthStatus != 'no face detected' && widget.mouthStatus != 'web not supported')
+                                          ? Colors.green
+                                          : Colors.red,
                                       fontSize: 20,
                                       fontWeight: FontWeight.bold,
                                     ),
