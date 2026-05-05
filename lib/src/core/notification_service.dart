@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -9,6 +10,12 @@ import 'package:lomba/src/core/medicine_schedule_service.dart';
 class NotificationService {
   static final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
+
+  /// NavigatorKey global untuk navigasi dari luar widget tree
+  static final navigatorKey = GlobalKey<NavigatorState>();
+
+  /// Callback yang dipanggil saat notifikasi di-tap (didaftarkan dari main.dart)
+  static void Function(NotificationResponse)? onNotificationTapCallback;
 
   static bool _initialized = false;
 
@@ -62,7 +69,7 @@ class NotificationService {
 
   static void _onNotificationTap(NotificationResponse response) {
     debugPrint('Notification tapped: ${response.payload}');
-    // Bisa navigasi ke halaman tertentu berdasarkan payload
+    onNotificationTapCallback?.call(response);
   }
 
   /// Jadwalkan notifikasi harian pada jam tertentu.
@@ -73,6 +80,7 @@ class NotificationService {
     required String body,
     required int hour,
     required int minute,
+    String? payload,
   }) async {
     if (!_initialized) await init();
 
@@ -126,7 +134,7 @@ class NotificationService {
       matchDateTimeComponents: DateTimeComponents.time, // Repeat daily
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,
-      payload: 'medicine_$id',
+      payload: payload ?? 'medicine_$id',
     );
 
     debugPrint('Notifikasi dijadwalkan: id=$id, jam=$hour:$minute');
@@ -177,12 +185,16 @@ class NotificationService {
     final body = '${schedule.label} - ${schedule.time}\n'
         'Jangan sampai terlewat, segera minum ${isMinumType ? "sesuai jadwal" : "obat"} Anda.';
 
+    // Payload: "alarm|scheduleId|name|time|type" untuk membuka AlarmScreen
+    final payload = 'alarm|${schedule.id}|${schedule.label}|${schedule.time}|${schedule.type}';
+
     await scheduleDailyNotification(
       id: notifId,
       title: title,
       body: body,
       hour: time.hour,
       minute: time.minute,
+      payload: payload,
     );
   }
 

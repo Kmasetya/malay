@@ -4,7 +4,8 @@ import 'package:lomba/src/pages/lokasi/lokasi.dart';
 import 'package:lomba/src/pages/history/history.dart';
 import 'package:lomba/src/pages/profil/profil.dart';
 import 'package:lomba/src/pages/scan/scan.dart';
-import 'package:lomba/src/core/alarm_service.dart';
+import 'package:lomba/src/pages/alarm/alarm_screen.dart';
+import 'package:lomba/src/core/alarm_background_service.dart';
 import 'package:lomba/src/core/tutorial_overlay.dart';
 import 'package:lomba/src/core/tutorial_keys.dart';
 
@@ -91,7 +92,7 @@ class _CustomNavbarState extends State<CustomNavbar> {
             ),
             TutorialStep(
               targetKey: TutorialKeys.navScanKey,
-              title: 'Scan Deteksi Dini',
+              title: 'Scan Biometric Wajah',
               description: 'Fitur pemindai kamera untuk mendeteksi indikasi/asimetri (symptom stroke) pada wajah Anda.',
               icon: Icons.camera_alt_rounded,
               iconColor: const Color(0xFF1565C0),
@@ -114,6 +115,23 @@ class _CustomNavbarState extends State<CustomNavbar> {
         );
       }
     });
+
+    // Start background alarm service
+    AlarmBackgroundService.start();
+
+    // Listen alarm dari background isolate → buka AlarmScreen full-screen
+    AlarmBackgroundService.registerReceivePort(
+      onAlarm: (data) {
+        if (!mounted) return;
+        AlarmScreen.show(
+          context: context,
+          scheduleId: data['id'] as String,
+          scheduleName: data['name'] as String,
+          scheduleTime: data['time'] as String,
+          scheduleType: data['type'] as String,
+        );
+      },
+    );
   }
 
   void _onItemTapped(int index) {
@@ -134,21 +152,16 @@ class _CustomNavbarState extends State<CustomNavbar> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Start alarm service dengan context yang valid
-    AlarmService.start(context);
   }
 
   @override
   void dispose() {
-    AlarmService.stop();
+    AlarmBackgroundService.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    // Update context setiap kali build
-    AlarmService.updateContext(context);
-
     return Scaffold(
       body: _pages[_selectedIndex],
       bottomNavigationBar: _buildBottomNavBar(),

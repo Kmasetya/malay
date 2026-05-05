@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -66,7 +67,7 @@ class _LokasiPageState extends State<LokasiPage> {
           pageKey: 'lokasi',
           title: 'Fitur Cari Lokasi',
           description:
-              'Aplikasi akan mencari daftar Rumah Sakit dan Klinik terdekat dalam radius 10 KM.\n\nKlik "Rute" untuk melihat panduan jalan langsung di peta!',
+              '⚠️ Layanan ini memerlukan koneksi data/internet untuk memuat peta dan mencari fasilitas kesehatan.\n\nAplikasi akan mencari daftar Rumah Sakit dan Klinik terdekat dalam radius 10 KM.\n\nKlik "Rute" untuk melihat panduan jalan langsung di peta!',
           icon: Icons.location_on_rounded,
           iconColor: const Color(0xFFE53935),
         );
@@ -139,122 +140,158 @@ class _LokasiPageState extends State<LokasiPage> {
   }
 
   // ===== GET HOSPITALS FROM OVERPASS API =====
+  // Daftar server Overpass mirror (fallback jika server utama lambat/down)
+  static const List<String> _overpassServers = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  ];
+
   Future<void> _fetchHospitals(LatLng center) async {
     setState(() {
       _isLoadingHospitals = true;
       _errorMessage = null;
     });
 
-    try {
-      // Query untuk mencari rumah sakit, klinik, puskesmas, dan apotek dalam radius 15km
-      final query = '''
-[out:json][timeout:30];
+    // Query radius diperluas ke 20km dan timeout 60 detik
+    final query = '''
+[out:json][timeout:60];
 (
-  nwr["amenity"="hospital"](around:15000, ${center.latitude}, ${center.longitude});
-  nwr["amenity"="clinic"](around:15000, ${center.latitude}, ${center.longitude});
-  nwr["amenity"="doctors"](around:15000, ${center.latitude}, ${center.longitude});
-  nwr["amenity"="pharmacy"](around:15000, ${center.latitude}, ${center.longitude});
-  nwr["healthcare"](around:15000, ${center.latitude}, ${center.longitude});
+  nwr["amenity"="hospital"](around:20000,${center.latitude},${center.longitude});
+  nwr["amenity"="clinic"](around:20000,${center.latitude},${center.longitude});
+  nwr["amenity"="doctors"](around:20000,${center.latitude},${center.longitude});
+  nwr["amenity"="pharmacy"](around:20000,${center.latitude},${center.longitude});
+  nwr["healthcare"="hospital"](around:20000,${center.latitude},${center.longitude});
+  nwr["healthcare"="clinic"](around:20000,${center.latitude},${center.longitude});
 );
 out center;
-      '''.trim();
+'''.trim();
 
-      final url = Uri.parse('https://overpass-api.de/api/interpreter');
-      // Kirim sebagai form-encoded POST (wajib untuk Overpass API di web/Chrome)
-      final response = await http.post(
-        url,
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: 'data=${Uri.encodeComponent(query)}',
-      );
+    http.Response? response;
+    String? lastError;
 
-      debugPrint('Overpass API status: ${response.statusCode}');
-      debugPrint('Overpass API body length: ${response.body.length}');
+    // Coba tiap server hingga berhasil
+    for (final serverUrl in _overpassServers) {
+      try {
+        debugPrint('Mencoba server Overpass: $serverUrl');
+        final url = Uri.parse(serverUrl);
+        response = await http.post(
+          url,
+          headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+          body: 'data=${Uri.encodeComponent(query)}',
+        ).timeout(const Duration(seconds: 30));
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        final elements = data['elements'] as List;
-
-        debugPrint('Found ${elements.length} elements from Overpass API');
-
-        final List<_RumahSakit> fetchedList = [];
-        // Track unique names untuk hindari duplikat
-        final Set<String> seenNames = {};
-
-        for (var el in elements) {
-          final tags = el['tags'] ?? {};
-          final name = tags['name'] ?? tags['name:en'] ?? tags['name:id'];
-          if (name == null) continue; // Skip jika tidak ada nama
-
-          // Skip duplikat
-          if (seenNames.contains(name.toString().toLowerCase())) continue;
-          seenNames.add(name.toString().toLowerCase());
-
-          final phone = tags['phone'] ?? tags['contact:phone'] ?? 'Tidak tersedia';
-          
-          // Ambil koordinat (berbeda format untuk node vs way/relation)
-          double? lat;
-          double? lon;
-          
-          if (el['lat'] != null && el['lon'] != null) {
-            lat = (el['lat'] as num).toDouble();
-            lon = (el['lon'] as num).toDouble();
-          } else if (el['center'] != null) {
-            lat = (el['center']['lat'] as num).toDouble();
-            lon = (el['center']['lon'] as num).toDouble();
-          }
-          
-          if (lat == null || lon == null) continue;
-          
-          final addressFragments = <String>[];
-          if (tags['addr:street'] != null) addressFragments.add(tags['addr:street']);
-          if (tags['addr:city'] != null) addressFragments.add(tags['addr:city']);
-          if (tags['addr:full'] != null) addressFragments.add(tags['addr:full']);
-          final address = addressFragments.isNotEmpty 
-              ? addressFragments.join(', ') 
-              : 'Alamat lengkap tidak tersedia dari peta';
-
-          final double distanceInMeters = Geolocator.distanceBetween(
-            center.latitude, center.longitude,
-            lat, lon,
-          );
-
-          fetchedList.add(
-            _RumahSakit(
-              nama: name,
-              jarak: '${(distanceInMeters / 1000).toStringAsFixed(2)} KM',
-              jarakMeters: distanceInMeters,
-              alamat: address,
-              telepon: phone,
-              lokasi: LatLng(lat, lon),
-            ),
-          );
+        if (response.statusCode == 200) {
+          debugPrint('✅ Berhasil dari server: $serverUrl');
+          break; // Sukses, keluar dari loop
+        } else {
+          lastError = 'HTTP ${response.statusCode}';
+          debugPrint('❌ Server $serverUrl gagal: $lastError');
+          response = null;
         }
-
-        // Sort berdasarkan terdekat
-        fetchedList.sort((a, b) => a.jarakMeters.compareTo(b.jarakMeters));
-
-        debugPrint('Total rumah sakit ditemukan: ${fetchedList.length}');
-
-        if (mounted) {
-          setState(() {
-            _daftarRumahSakit = fetchedList.take(20).toList();
-            _isLoadingHospitals = false;
-          });
-        }
-      } else {
-        debugPrint('Overpass API error: ${response.statusCode} - ${response.body}');
-        if (mounted) {
-          setState(() {
-            _errorMessage = 'Gagal memuat data rumah sakit (${response.statusCode})';
-            _isLoadingHospitals = false;
-          });
-        }
+      } catch (e) {
+        lastError = e.toString();
+        debugPrint('❌ Server $serverUrl error: $e');
+        response = null;
       }
-    } catch (e) {
-      debugPrint('Fetch hospitals error: $e');
+    }
+
+    if (response == null || response.statusCode != 200) {
       if (mounted) {
         setState(() {
-          _errorMessage = 'Kesalahan jaringan: $e';
+          _errorMessage = 'Tidak dapat menghubungi server peta.\nCek koneksi internet dan coba lagi.\n(${lastError ?? 'Unknown error'})';
+          _isLoadingHospitals = false;
+        });
+      }
+      return;
+    }
+
+    try {
+      debugPrint('Overpass body length: ${response.body.length}');
+      final data = json.decode(response.body);
+      final elements = data['elements'] as List;
+      debugPrint('Found ${elements.length} elements from Overpass API');
+
+      final List<_RumahSakit> fetchedList = [];
+      final Set<String> seenNames = {};
+
+      for (var el in elements) {
+        final tags = el['tags'] as Map<String, dynamic>? ?? {};
+
+        // Ambil nama (coba beberapa tag)
+        final name = tags['name'] ??
+            tags['name:id'] ??
+            tags['name:en'] ??
+            tags['official_name'];
+        if (name == null || name.toString().trim().isEmpty) continue;
+
+        // Skip duplikat
+        final nameLower = name.toString().trim().toLowerCase();
+        if (seenNames.contains(nameLower)) continue;
+        seenNames.add(nameLower);
+
+        final phone = tags['phone'] ??
+            tags['contact:phone'] ??
+            tags['contact:mobile'] ??
+            'Tidak tersedia';
+
+        // Koordinat: node langsung punya lat/lon, way/relation punya center
+        double? lat;
+        double? lon;
+        if (el['lat'] != null && el['lon'] != null) {
+          lat = (el['lat'] as num).toDouble();
+          lon = (el['lon'] as num).toDouble();
+        } else if (el['center'] != null) {
+          lat = (el['center']['lat'] as num).toDouble();
+          lon = (el['center']['lon'] as num).toDouble();
+        }
+        if (lat == null || lon == null) continue;
+
+        // Susun alamat dari tag yang tersedia
+        final addressParts = <String>[];
+        if (tags['addr:street'] != null) addressParts.add(tags['addr:street']);
+        if (tags['addr:housenumber'] != null) addressParts.add('No. ${tags['addr:housenumber']}');
+        if (tags['addr:village'] != null) addressParts.add(tags['addr:village']);
+        if (tags['addr:suburb'] != null) addressParts.add(tags['addr:suburb']);
+        if (tags['addr:city'] != null) addressParts.add(tags['addr:city']);
+        if (tags['addr:full'] != null && addressParts.isEmpty) {
+          addressParts.add(tags['addr:full']);
+        }
+        final address = addressParts.isNotEmpty
+            ? addressParts.join(', ')
+            : 'Alamat tidak tersedia';
+
+        final double distMeters = Geolocator.distanceBetween(
+          center.latitude, center.longitude, lat, lon,
+        );
+
+        fetchedList.add(_RumahSakit(
+          nama: name.toString().trim(),
+          jarak: '${(distMeters / 1000).toStringAsFixed(2)} KM',
+          jarakMeters: distMeters,
+          alamat: address,
+          telepon: phone,
+          lokasi: LatLng(lat, lon),
+        ));
+      }
+
+      fetchedList.sort((a, b) => a.jarakMeters.compareTo(b.jarakMeters));
+      debugPrint('Total rumah sakit valid: ${fetchedList.length}');
+
+      if (mounted) {
+        setState(() {
+          _daftarRumahSakit = fetchedList.take(25).toList();
+          _isLoadingHospitals = false;
+          if (fetchedList.isEmpty) {
+            _errorMessage = 'Tidak ditemukan fasilitas kesehatan dalam radius 20KM.\nCoba pindah lokasi atau cek koneksi internet.';
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint('Parse error: $e');
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Gagal memproses data peta: $e';
           _isLoadingHospitals = false;
         });
       }
@@ -654,13 +691,40 @@ out center;
 
                     // Daftar rumah sakit
                     if (!_isLoadingHospitals && _daftarRumahSakit.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.all(32),
+                      Padding(
+                        padding: const EdgeInsets.all(32),
                         child: Center(
-                          child: Text(
-                            'Tidak ditemukan rumah sakit di sekitar Anda (radius 10km).',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: Color(0xFF757575)),
+                          child: Column(
+                            children: [
+                              const Icon(
+                                Icons.local_hospital_outlined,
+                                size: 48,
+                                color: Color(0xFFBDBDBD),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                _errorMessage ?? 'Tidak ditemukan fasilitas kesehatan di sekitar Anda.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Color(0xFF757575)),
+                              ),
+                              const SizedBox(height: 16),
+                              ElevatedButton.icon(
+                                onPressed: () {
+                                  if (_currentPosition != null) {
+                                    _fetchHospitals(_currentPosition!);
+                                  }
+                                },
+                                icon: const Icon(Icons.refresh, size: 18),
+                                label: const Text('Coba Lagi'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF1565C0),
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       )

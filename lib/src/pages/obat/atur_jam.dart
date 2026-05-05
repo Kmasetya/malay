@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:lomba/src/core/medicine_schedule_service.dart';
-import 'package:lomba/src/core/notification_service.dart';
 import 'package:lomba/src/core/tutorial_overlay.dart';
 
 class AturJamPage extends StatefulWidget {
@@ -156,9 +155,6 @@ class _AturJamPageState extends State<AturJamPage> {
         debugPrint('Jadwal ${i + 1} diupdate: $timeStr');
       }
 
-      // Reschedule semua notifikasi setelah update
-      await NotificationService.rescheduleAll();
-
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -210,9 +206,7 @@ class _AturJamPageState extends State<AturJamPage> {
       );
 
       await MedicineScheduleService.addSchedule(schedule);
-      // Jadwalkan notifikasi untuk setiap dosis
-      await NotificationService.scheduleForMedicine(schedule);
-      debugPrint('Jam tersimpan + notif dijadwalkan: $timeStr — $timeLabel');
+      debugPrint('Jam tersimpan: $timeStr — $timeLabel');
     }
 
     if (mounted) {
