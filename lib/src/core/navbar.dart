@@ -162,8 +162,19 @@ class _CustomNavbarState extends State<CustomNavbar> {
 
   @override
   Widget build(BuildContext context) {
+    // Daftar halaman - kita buat baru untuk index tertentu agar refresh data
+    Widget getPage(int index) {
+      switch (index) {
+        case 0: return const HomePage();
+        case 1: return const LokasiPage();
+        case 3: return const HistoryPage(); // Dibuat baru agar initState dipanggil
+        case 4: return const ProfilPage();
+        default: return const HomePage();
+      }
+    }
+
     return Scaffold(
-      body: _pages[_selectedIndex],
+      body: getPage(_selectedIndex),
       bottomNavigationBar: _buildBottomNavBar(),
     );
   }

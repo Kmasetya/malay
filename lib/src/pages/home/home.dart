@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'dart:math';
 import 'package:lomba/src/pages/home/notifkasi.dart';
+import 'package:lomba/src/pages/home/iot_settings.dart';
 import 'package:lomba/src/core/medicine_schedule_service.dart';
 import 'package:lomba/src/core/tutorial_overlay.dart';
+import 'package:lomba/src/core/iot_service.dart';
+import 'package:lomba/src/core/database_helper.dart';
 
 import 'package:lomba/src/core/tutorial_keys.dart';
 
@@ -16,23 +19,11 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage>
     with SingleTickerProviderStateMixin {
   late AnimationController _waveAnimController;
+  final IoTService _iotService = IoTService.instance;
 
-  // Month bar state
-  final List<String> _months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  int _selectedMonth = 0; // default: Jan
+  // Gender bar state
+  final List<String> _gender = ['Male', 'Female'];
+  int _selectedGender = 0; // default: Pria
 
   @override
   void initState() {
@@ -41,10 +32,17 @@ class _HomePageState extends State<HomePage>
       vsync: this,
       duration: const Duration(seconds: 3),
     )..repeat();
+    _iotService.init();
+    _iotService.addListener(_onIoTUpdate);
+  }
+
+  void _onIoTUpdate() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _iotService.removeListener(_onIoTUpdate);
     _waveAnimController.dispose();
     super.dispose();
   }
@@ -133,10 +131,21 @@ class _HomePageState extends State<HomePage>
   Widget _buildHeader() {
     final now = DateTime.now();
     final List<String> monthNames = [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December'
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
     ];
-    final String currentDateStr = '${monthNames[now.month - 1]} ${now.day}, ${now.year}';
+    final String currentDateStr =
+        '${monthNames[now.month - 1]} ${now.day}, ${now.year}';
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -168,19 +177,55 @@ class _HomePageState extends State<HomePage>
         ),
         Row(
           children: [
-            // Search icon
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: const Color(0xFFE8E8E8), width: 1),
-              ),
-              child: const Icon(
-                Icons.search_rounded,
-                color: Color(0xFF2D2D2D),
-                size: 22,
+            // IoT connection indicator + settings
+            GestureDetector(
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const IoTSettingsPage()),
+              ).then((_) => setState(() {})),
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: _iotService.isConnected
+                      ? const Color(0xFFE8F5E9)
+                      : Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: _iotService.isConnected
+                        ? const Color(0xFF4CAF50)
+                        : const Color(0xFFE8E8E8),
+                    width: 1,
+                  ),
+                ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Icon(
+                      _iotService.isConnected
+                          ? Icons.bluetooth_connected_rounded
+                          : Icons.bluetooth_rounded,
+                      color: _iotService.isConnected
+                          ? const Color(0xFF4CAF50)
+                          : const Color(0xFF9E9E9E),
+                      size: 22,
+                    ),
+                    // Green dot indicator
+                    if (_iotService.isConnected)
+                      Positioned(
+                        right: 8,
+                        top: 8,
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF4CAF50),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(width: 10),
@@ -211,8 +256,30 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  // ==================== MEDICATION CARDS ====================
+  // ==================== MEDICATION CARDS (Real-time ESP32 data) ====================
   Widget _buildMedicationCards() {
+    final data = _iotService.sensorData;
+    final connected = _iotService.isConnected;
+
+    // SpO2 value
+    final spo2Value = data.hasSpo2 ? data.spo2!.toStringAsFixed(0) : '--';
+    final spo2Status = data.spo2Status;
+
+    // Heart Rate value
+    final hrValue = data.hasHeartRate
+        ? data.heartRate!.toStringAsFixed(0)
+        : '--';
+    final hrStatus = data.heartRateStatus;
+
+    // Blood Pressure value
+    final bpValue = data.hasBloodPressure
+        ? data.bpSystolic!.toStringAsFixed(0)
+        : '--';
+    final bpUnit = data.hasBloodPressure
+        ? '/ ${data.bpDiastolic!.toStringAsFixed(0)} mmHg'
+        : 'mmHg';
+    final bpStatus = data.bpStatus;
+
     return SizedBox(
       height: 170,
       child: ListView(
@@ -223,10 +290,12 @@ class _HomePageState extends State<HomePage>
             icon: '🫁',
             iconBgColor: const Color(0xFFFFF0E6),
             title: 'Oxygen Saturation',
-            value: '95',
+            value: spo2Value,
             unit: '%',
+            status: spo2Status,
             lineColor: const Color(0xFFFF9B57),
             fillColor: const Color(0xFFFFF0E6),
+            measureType: 'heart',
           ),
           const SizedBox(width: 12),
           _buildMedicationCard(
@@ -238,10 +307,12 @@ class _HomePageState extends State<HomePage>
             ),
             iconBgColor: const Color(0xFFFFE0E0),
             title: 'Heart Rate',
-            value: '98',
+            value: hrValue,
             unit: 'Bpm',
+            status: hrStatus,
             lineColor: const Color(0xFFEF5350),
             fillColor: const Color(0xFFFFE0E0),
+            measureType: 'heart',
           ),
           const SizedBox(width: 12),
           _buildMedicationCard(
@@ -253,10 +324,12 @@ class _HomePageState extends State<HomePage>
             ),
             iconBgColor: const Color(0xFFE3F2FD),
             title: 'Blood Pressure',
-            value: '102',
-            unit: '/ 72 mmHg',
+            value: bpValue,
+            unit: bpUnit,
+            status: bpStatus,
             lineColor: const Color(0xFF42A5F5),
             fillColor: const Color(0xFFE3F2FD),
+            measureType: 'bp',
           ),
         ],
       ),
@@ -270,119 +343,206 @@ class _HomePageState extends State<HomePage>
     required String title,
     required String value,
     required String unit,
+    String status = 'N/A',
     required Color lineColor,
     required Color fillColor,
+    String? measureType,
   }) {
-    return Container(
-      width: 280,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              // Icon lingkaran
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: iconBgColor,
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child:
-                      iconWidget ??
-                      Text(icon, style: const TextStyle(fontSize: 18)),
-                ),
+    final bool connected = _iotService.isConnected;
+    final bool isActive =
+        connected &&
+        _iotService.isMeasuring &&
+        measureType != null &&
+        _iotService.measuringType == measureType;
+
+    // Determine status badge colors
+    Color statusColor;
+    Color statusBg;
+    switch (status) {
+      case 'Normal':
+        statusColor = const Color(0xFF4CAF50);
+        statusBg = const Color(0xFFE8F5E9);
+        break;
+      case 'Warning':
+        statusColor = const Color(0xFFFF9800);
+        statusBg = const Color(0xFFFFF3E0);
+        break;
+      case 'Danger':
+        statusColor = const Color(0xFFEF5350);
+        statusBg = const Color(0xFFFFEBEE);
+        break;
+      default:
+        statusColor = const Color(0xFF9E9E9E);
+        statusBg = const Color(0xFFF5F5F5);
+    }
+
+    return GestureDetector(
+      onTap: () async {
+        if (!connected) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                '⚠️ Perangkat belum terhubung. Hubungkan via WiFi di Settings.',
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFF5A5A5A),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          // Value + Unit + Badge
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF2D2D2D),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(
-                  unit,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF9E9E9E),
-                  ),
-                ),
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE8F5E9),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Text(
-                  'Normal',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF4CAF50),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          // Chart (animated)
-          Expanded(
-            child: AnimatedBuilder(
-              animation: _waveAnimController,
-              builder: (context, child) {
-                return CustomPaint(
-                  size: const Size(double.infinity, 60),
-                  painter: _WaveChartPainter(
-                    lineColor: lineColor,
-                    fillColor: fillColor,
-                    animationValue: _waveAnimController.value,
-                  ),
-                );
-              },
+              backgroundColor: Color(0xFFEF5350),
+              behavior: SnackBarBehavior.floating,
             ),
+          );
+          return;
+        }
+        if (measureType == null || _iotService.isMeasuring) return;
+
+        final success = await _iotService.triggerMeasurement(measureType);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                success
+                    ? '✅ Pengukuran $title selesai!'
+                    : '❌ Pengukuran $title gagal, coba lagi',
+              ),
+              backgroundColor: success
+                  ? const Color(0xFF4CAF50)
+                  : const Color(0xFFEF5350),
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          );
+        }
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        width: 280,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isActive ? lineColor : Colors.transparent,
+            width: 2,
           ),
-        ],
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.04),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                // Icon lingkaran
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: iconBgColor,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Center(
+                    child: isActive
+                        ? SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: lineColor,
+                            ),
+                          )
+                        : (iconWidget ??
+                              Text(icon, style: const TextStyle(fontSize: 18))),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    isActive ? 'Mengukur...' : title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: isActive ? lineColor : const Color(0xFF5A5A5A),
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                // Tap indicator saat connected
+                if (connected && !isActive && measureType != null)
+                  Icon(
+                    Icons.touch_app_rounded,
+                    color: lineColor.withOpacity(0.4),
+                    size: 18,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            // Value + Unit + Badge
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF2D2D2D),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    unit,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF9E9E9E),
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    status,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: statusColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            // Chart (animated)
+            Expanded(
+              child: AnimatedBuilder(
+                animation: _waveAnimController,
+                builder: (context, child) {
+                  return CustomPaint(
+                    size: const Size(double.infinity, 60),
+                    painter: _WaveChartPainter(
+                      lineColor: lineColor,
+                      fillColor: fillColor,
+                      animationValue: _waveAnimController.value,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -405,17 +565,17 @@ class _HomePageState extends State<HomePage>
       ),
       child: Column(
         children: [
-          // Month bar
+          // Gender bar
           SizedBox(
             height: 36,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              itemCount: _months.length,
+              itemCount: _gender.length,
               separatorBuilder: (_, __) => const SizedBox(width: 8),
               itemBuilder: (context, index) {
-                final bool isSelected = index == _selectedMonth;
+                final bool isSelected = index == _selectedGender;
                 return GestureDetector(
-                  onTap: () => setState(() => _selectedMonth = index),
+                  onTap: () => setState(() => _selectedGender = index),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 200),
                     padding: const EdgeInsets.symmetric(
@@ -429,7 +589,7 @@ class _HomePageState extends State<HomePage>
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
-                      _months[index],
+                      _gender[index],
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -481,21 +641,29 @@ class _HomePageState extends State<HomePage>
             children: [
               Expanded(
                 child: _buildGripCard(
-                  value: '35',
+                  value: _iotService.sensorData.hasGripLeft
+                      ? _iotService.sensorData.gripLeft!.toStringAsFixed(1)
+                      : '--',
+                  label: 'Left Hand',
                   gradientColors: [
                     const Color(0xFFFFCC80),
                     const Color(0xFFFF9800),
                   ],
+                  measureType: 'grip_l',
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: _buildGripCard(
-                  value: '12',
+                  value: _iotService.sensorData.hasGripRight
+                      ? _iotService.sensorData.gripRight!.toStringAsFixed(1)
+                      : '--',
+                  label: 'Right Hand',
                   gradientColors: [
                     const Color(0xFFFFAB91),
                     const Color(0xFFFF7043),
                   ],
+                  measureType: 'grip_r',
                 ),
               ),
             ],
@@ -507,59 +675,159 @@ class _HomePageState extends State<HomePage>
 
   Widget _buildGripCard({
     required String value,
+    String? label,
     required List<Color> gradientColors,
+    String? measureType,
   }) {
-    return Container(
-      height: 110,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: gradientColors,
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Stack(
-        children: [
-          // Ikon tangan di kiri (placeholder dengan icon)
-          Positioned(
-            left: 10,
-            bottom: 10,
-            child: Icon(
-              Icons.fitness_center_rounded,
-              size: 40,
-              color: Colors.white.withOpacity(0.5),
+    final bool connected = _iotService.isConnected;
+    final bool isActive =
+        connected &&
+        _iotService.isMeasuring &&
+        measureType != null &&
+        _iotService.measuringType == measureType;
+
+    return GestureDetector(
+      onTap: () async {
+        if (!connected) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                '⚠️ Perangkat belum terhubung. Hubungkan via WiFi di Settings.',
+              ),
+              backgroundColor: Color(0xFFEF5350),
+              behavior: SnackBarBehavior.floating,
             ),
+          );
+          return;
+        }
+        if (measureType == null || _iotService.isMeasuring) return;
+
+        final success = await _iotService.triggerMeasurement(measureType);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                success
+                    ? '✅ Pengukuran ${label ?? "Handgrip"} selesai!'
+                    : '❌ Pengukuran ${label ?? "Handgrip"} gagal, coba lagi',
+              ),
+              backgroundColor: success
+                  ? const Color(0xFF4CAF50)
+                  : const Color(0xFFEF5350),
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          );
+        }
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        height: 110,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: gradientColors,
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
           ),
-          // Value di tengah
-          Center(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 42,
-                    fontWeight: FontWeight.w800,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isActive ? Colors.white : Colors.transparent,
+            width: 2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: gradientColors.last.withOpacity(0.3),
+              blurRadius: 8,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Stack(
+          children: [
+            // Icon while measuring
+            if (isActive)
+              const Center(
+                child: SizedBox(
+                  width: 32,
+                  height: 32,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 3,
                     color: Colors.white,
                   ),
                 ),
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    '\nkg',
+              ),
+
+            // Ikon tangan di kiri (placeholder dengan icon)
+            if (!isActive)
+              Positioned(
+                left: 10,
+                bottom: 10,
+                child: Opacity(
+                  opacity: 0.2,
+                  child: Icon(
+                    label?.contains('Left') == true
+                        ? Icons.front_hand_rounded
+                        : Icons.back_hand_rounded,
+                    size: 80,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+
+            // Value + Label
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isActive ? 'Measuring...' : (label ?? 'Grip'),
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: Colors.white,
+                      color: Colors.white.withOpacity(0.9),
                     ),
                   ),
-                ),
-              ],
+                  const Spacer(),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        value,
+                        style: const TextStyle(
+                          fontSize: 32,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          'Kg',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white.withOpacity(0.8),
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (connected && !isActive && measureType != null)
+                        const Icon(
+                          Icons.touch_app_rounded,
+                          color: Colors.white70,
+                          size: 20,
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -570,13 +838,13 @@ class _HomePageState extends State<HomePage>
     if (parts.length != 2) return 0;
     final timeParts = parts[0].split(':');
     if (timeParts.length != 2) return 0;
-    
+
     int h = int.tryParse(timeParts[0]) ?? 0;
     final int m = int.tryParse(timeParts[1]) ?? 0;
-    
+
     if (parts[1].toUpperCase() == 'PM' && h != 12) h += 12;
     if (parts[1].toUpperCase() == 'AM' && h == 12) h = 0;
-    
+
     return h * 60 + m;
   }
 
@@ -588,14 +856,16 @@ class _HomePageState extends State<HomePage>
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
         }
-        
+
         final schedules = snapshot.data ?? [];
         if (schedules.isEmpty) {
           return _buildSingleReminderCard(null);
         }
 
         // Urutkan jadwal berdasarkan waktu
-        schedules.sort((a, b) => _timeToMinutes(a.time).compareTo(_timeToMinutes(b.time)));
+        schedules.sort(
+          (a, b) => _timeToMinutes(a.time).compareTo(_timeToMinutes(b.time)),
+        );
 
         return Column(
           children: schedules.map((s) {
@@ -613,12 +883,14 @@ class _HomePageState extends State<HomePage>
     final titleText = schedule != null
         ? 'Jadwal minum ${schedule.type == 'minum' ? 'sesuai jadwal' : 'obat'} - ${schedule.label} pada jam ${schedule.time}. Pastikan Anda mengonsumsinya tepat waktu agar manfaatnya tetap optimal.'
         : 'Waktunya minum obat sesuai jadwal. Pastikan Anda mengonsumsinya tepat waktu agar manfaatnya tetap optimal dan kondisi kesehatan tetap terjaga.';
-    
+
     final isTaken = schedule?.isTaken ?? false;
-    
+
     final now = DateTime.now();
     final currentMinutes = now.hour * 60 + now.minute;
-    final scheduleMinutes = schedule != null ? _timeToMinutes(schedule.time) : 0;
+    final scheduleMinutes = schedule != null
+        ? _timeToMinutes(schedule.time)
+        : 0;
     // Anggap sudah masuk waktu jika waktu sekarang >= waktu jadwal
     final bool isTime = schedule == null || currentMinutes >= scheduleMinutes;
 
