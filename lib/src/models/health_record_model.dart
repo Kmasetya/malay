@@ -19,13 +19,13 @@ class HealthRecordModel {
 
   Map<String, dynamic> toMap() {
     return {
-      'id': id,
+      if (id != null) 'id': id,
       'type': type,
       'value': value,
       'unit': unit,
       'status': status,
       'description': description,
-      'recordDate': recordDate,
+      'recordDate': recordDate, // SQLite column name
     };
   }
 
@@ -37,7 +37,8 @@ class HealthRecordModel {
       unit: map['unit'] as String? ?? '',
       status: map['status'] as String? ?? '',
       description: map['description'] as String? ?? '',
-      recordDate: map['recordDate'] as String? ?? '',
+      // Support both record_date (Supabase) and recordDate (SQLite)
+      recordDate: (map['record_date'] ?? map['recordDate']) as String? ?? '',
     );
   }
 }

@@ -36,7 +36,13 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
   }
 
   void _onServiceUpdate() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(() {});
+        }
+      });
+    }
   }
 
   Future<void> _testConnection() async {
@@ -75,10 +81,13 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
                 ? '✅ Terhubung ke ESP32 ($ip)'
                 : '⚠️ IP disimpan, tapi belum bisa terhubung',
           ),
-          backgroundColor:
-              _iotService.isConnected ? const Color(0xFF4CAF50) : const Color(0xFFFF9800),
+          backgroundColor: _iotService.isConnected
+              ? const Color(0xFF4CAF50)
+              : const Color(0xFFFF9800),
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
       );
     }
@@ -95,7 +104,9 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
           content: const Text('Perangkat telah diputuskan'),
           backgroundColor: const Color(0xFF757575),
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
       );
     }
@@ -120,13 +131,15 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            success
-                ? '✅ Terhubung ke $ssid'
-                : '❌ Gagal terhubung ke $ssid',
+            success ? '✅ Terhubung ke $ssid' : '❌ Gagal terhubung ke $ssid',
           ),
-          backgroundColor: success ? const Color(0xFF4CAF50) : const Color(0xFFEF5350),
+          backgroundColor: success
+              ? const Color(0xFF4CAF50)
+              : const Color(0xFFEF5350),
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
       );
     }
@@ -145,11 +158,15 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
           content: Text(
             success
                 ? '✅ Terhubung otomatis ke ESP32'
-                : '❌ Tidak ditemukan perangkat StrokeSense',
+                : '❌ Tidak ditemukan perangkat HealthMonitor_ESP',
           ),
-          backgroundColor: success ? const Color(0xFF4CAF50) : const Color(0xFFEF5350),
+          backgroundColor: success
+              ? const Color(0xFF4CAF50)
+              : const Color(0xFFEF5350),
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
       );
     }
@@ -230,8 +247,9 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: (connected ? const Color(0xFF4CAF50) : const Color(0xFF757575))
-                .withOpacity(0.3),
+            color:
+                (connected ? const Color(0xFF4CAF50) : const Color(0xFF757575))
+                    .withOpacity(0.3),
             blurRadius: 12,
             offset: const Offset(0, 6),
           ),
@@ -293,8 +311,8 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
                     battery > 60
                         ? Icons.battery_full_rounded
                         : battery > 20
-                            ? Icons.battery_3_bar_rounded
-                            : Icons.battery_alert_rounded,
+                        ? Icons.battery_3_bar_rounded
+                        : Icons.battery_alert_rounded,
                     color: Colors.white,
                     size: 16,
                   ),
@@ -375,7 +393,7 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Cari & hubungkan ke ${IoTService.defaultSSIDPrefix}_ESP32',
+                    'Cari & hubungkan ke ${IoTService.defaultSSIDPrefix}',
                     style: TextStyle(
                       fontSize: 13,
                       color: Colors.white.withOpacity(0.85),
@@ -441,7 +459,10 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
               GestureDetector(
                 onTap: isScanning ? null : () => _iotService.scanForESP32(),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF5F5F5),
                     borderRadius: BorderRadius.circular(12),
@@ -459,7 +480,11 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
                           ),
                         )
                       else
-                        const Icon(Icons.refresh_rounded, size: 16, color: Color(0xFF42A5F5)),
+                        const Icon(
+                          Icons.refresh_rounded,
+                          size: 16,
+                          color: Color(0xFF42A5F5),
+                        ),
                       const SizedBox(width: 6),
                       Text(
                         isScanning ? 'Scanning...' : 'Scan',
@@ -544,7 +569,7 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
   Widget _buildNetworkTile(WifiNetwork network) {
     final ssid = network.ssid ?? 'Unknown';
     final level = network.level ?? -100;
-    
+
     // Determine signal strength icon
     IconData signalIcon;
     Color signalColor;
@@ -588,13 +613,19 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
                     ),
                     Text(
                       'Signal: ${level}dBm',
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF9E9E9E)),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF9E9E9E),
+                      ),
                     ),
                   ],
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFF42A5F5),
                   borderRadius: BorderRadius.circular(10),
@@ -635,7 +666,11 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
         children: [
           const Row(
             children: [
-              Icon(Icons.settings_ethernet_rounded, size: 20, color: Color(0xFF9E9E9E)),
+              Icon(
+                Icons.settings_ethernet_rounded,
+                size: 20,
+                color: Color(0xFF9E9E9E),
+              ),
               SizedBox(width: 8),
               Text(
                 'Koneksi Manual (Fallback)',
@@ -670,12 +705,22 @@ class _IoTSettingsPageState extends State<IoTSettingsPage> {
               decoration: InputDecoration(
                 hintText: '192.168.4.1',
                 hintStyle: const TextStyle(color: Color(0xFFBDBDBD)),
-                prefixIcon: const Icon(Icons.wifi_rounded, color: Color(0xFF9E9E9E)),
+                prefixIcon: const Icon(
+                  Icons.wifi_rounded,
+                  color: Color(0xFF9E9E9E),
+                ),
                 border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
                 suffixIcon: _ipController.text.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Icons.clear_rounded, color: Color(0xFF9E9E9E), size: 20),
+                        icon: const Icon(
+                          Icons.clear_rounded,
+                          color: Color(0xFF9E9E9E),
+                          size: 20,
+                        ),
                         onPressed: () {
                           _ipController.clear();
                           setState(() => _testResult = null);

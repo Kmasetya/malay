@@ -7,6 +7,11 @@ class SensorData {
   final double? gripLeft;
   final double? gripRight;
   final int? battery;
+  final DateTime? lastHeartScan;
+  final DateTime? lastBloodPressureScan;
+  final DateTime? lastOxygenScan;
+  final DateTime? lastGripLeftScan;
+  final DateTime? lastGripRightScan;
   final DateTime timestamp;
 
   SensorData({
@@ -17,6 +22,11 @@ class SensorData {
     this.gripLeft,
     this.gripRight,
     this.battery,
+    this.lastHeartScan,
+    this.lastBloodPressureScan,
+    this.lastOxygenScan,
+    this.lastGripLeftScan,
+    this.lastGripRightScan,
     DateTime? timestamp,
   }) : timestamp = timestamp ?? DateTime.now();
 
@@ -50,6 +60,11 @@ class SensorData {
     double? gripLeft,
     double? gripRight,
     int? battery,
+    DateTime? lastHeartScan,
+    DateTime? lastBloodPressureScan,
+    DateTime? lastOxygenScan,
+    DateTime? lastGripLeftScan,
+    DateTime? lastGripRightScan,
   }) {
     return SensorData(
       spo2: spo2 ?? this.spo2,
@@ -59,6 +74,11 @@ class SensorData {
       gripLeft: gripLeft ?? this.gripLeft,
       gripRight: gripRight ?? this.gripRight,
       battery: battery ?? this.battery,
+      lastHeartScan: lastHeartScan ?? this.lastHeartScan,
+      lastBloodPressureScan: lastBloodPressureScan ?? this.lastBloodPressureScan,
+      lastOxygenScan: lastOxygenScan ?? this.lastOxygenScan,
+      lastGripLeftScan: lastGripLeftScan ?? this.lastGripLeftScan,
+      lastGripRightScan: lastGripRightScan ?? this.lastGripRightScan,
       timestamp: DateTime.now(),
     );
   }

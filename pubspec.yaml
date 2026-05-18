@@ -50,6 +50,7 @@ dependencies:
   flutter_foreground_task: ^9.0.1
   wifi_iot: ^0.3.19+1
   permission_handler: ^11.3.0
+  supabase_flutter: ^2.12.4
 
 dev_dependencies:
   flutter_test:

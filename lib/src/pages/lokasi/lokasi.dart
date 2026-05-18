@@ -147,22 +147,70 @@ class _LokasiPageState extends State<LokasiPage> {
     'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   ];
 
+  /// Cek apakah ada internet (bukan cuma WiFi ESP32 tanpa internet)
+  Future<bool> _hasInternetAccess() async {
+    try {
+      final result = await http.get(
+        Uri.parse('https://www.google.com/generate_204'),
+      ).timeout(const Duration(seconds: 5));
+      return result.statusCode == 204 || result.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _fetchHospitals(LatLng center) async {
     setState(() {
       _isLoadingHospitals = true;
       _errorMessage = null;
     });
 
-    // Query radius diperluas ke 20km dan timeout 60 detik
+    // 1. Cek koneksi internet dulu
+    final hasInternet = await _hasInternetAccess();
+    if (!hasInternet) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Tidak ada koneksi internet.\n\n'
+              'Jika Anda terhubung ke WiFi alat IoT (HealthMonitor_ESP), '
+              'harap putuskan dulu dan sambungkan ke WiFi dengan internet '
+              'atau gunakan data seluler.';
+          _isLoadingHospitals = false;
+        });
+      }
+      return;
+    }
+
+    // 2. Coba Overpass API dulu
+    bool overpassSuccess = await _fetchFromOverpass(center);
+
+    // 3. Jika Overpass gagal, fallback ke Nominatim
+    if (!overpassSuccess) {
+      debugPrint('⚠️ Overpass gagal, mencoba Nominatim...');
+      await _fetchFromNominatim(center);
+    }
+  }
+
+  /// Fetch dari Overpass API (sumber utama — data paling lengkap)
+  Future<bool> _fetchFromOverpass(LatLng center) async {
+    // Query yang lebih ringan & reliable: pisahkan node/way/relation,
+    // gunakan timeout lebih pendek, radius 10km dulu
+    final lat = center.latitude;
+    final lon = center.longitude;
+
     final query = '''
-[out:json][timeout:60];
+[out:json][timeout:25];
 (
-  nwr["amenity"="hospital"](around:20000,${center.latitude},${center.longitude});
-  nwr["amenity"="clinic"](around:20000,${center.latitude},${center.longitude});
-  nwr["amenity"="doctors"](around:20000,${center.latitude},${center.longitude});
-  nwr["amenity"="pharmacy"](around:20000,${center.latitude},${center.longitude});
-  nwr["healthcare"="hospital"](around:20000,${center.latitude},${center.longitude});
-  nwr["healthcare"="clinic"](around:20000,${center.latitude},${center.longitude});
+  node["amenity"="hospital"](around:15000,$lat,$lon);
+  way["amenity"="hospital"](around:15000,$lat,$lon);
+  relation["amenity"="hospital"](around:15000,$lat,$lon);
+  node["amenity"="clinic"](around:15000,$lat,$lon);
+  way["amenity"="clinic"](around:15000,$lat,$lon);
+  node["amenity"="doctors"](around:10000,$lat,$lon);
+  way["amenity"="doctors"](around:10000,$lat,$lon);
+  node["healthcare"="hospital"](around:15000,$lat,$lon);
+  way["healthcare"="hospital"](around:15000,$lat,$lon);
+  node["healthcare"="clinic"](around:10000,$lat,$lon);
+  way["healthcare"="clinic"](around:10000,$lat,$lon);
 );
 out center;
 '''.trim();
@@ -179,11 +227,11 @@ out center;
           url,
           headers: {'Content-Type': 'application/x-www-form-urlencoded'},
           body: 'data=${Uri.encodeComponent(query)}',
-        ).timeout(const Duration(seconds: 30));
+        ).timeout(const Duration(seconds: 35));
 
         if (response.statusCode == 200) {
           debugPrint('✅ Berhasil dari server: $serverUrl');
-          break; // Sukses, keluar dari loop
+          break;
         } else {
           lastError = 'HTTP ${response.statusCode}';
           debugPrint('❌ Server $serverUrl gagal: $lastError');
@@ -197,13 +245,8 @@ out center;
     }
 
     if (response == null || response.statusCode != 200) {
-      if (mounted) {
-        setState(() {
-          _errorMessage = 'Tidak dapat menghubungi server peta.\nCek koneksi internet dan coba lagi.\n(${lastError ?? 'Unknown error'})';
-          _isLoadingHospitals = false;
-        });
-      }
-      return;
+      debugPrint('Semua server Overpass gagal: $lastError');
+      return false;
     }
 
     try {
@@ -212,86 +255,208 @@ out center;
       final elements = data['elements'] as List;
       debugPrint('Found ${elements.length} elements from Overpass API');
 
-      final List<_RumahSakit> fetchedList = [];
-      final Set<String> seenNames = {};
-
-      for (var el in elements) {
-        final tags = el['tags'] as Map<String, dynamic>? ?? {};
-
-        // Ambil nama (coba beberapa tag)
-        final name = tags['name'] ??
-            tags['name:id'] ??
-            tags['name:en'] ??
-            tags['official_name'];
-        if (name == null || name.toString().trim().isEmpty) continue;
-
-        // Skip duplikat
-        final nameLower = name.toString().trim().toLowerCase();
-        if (seenNames.contains(nameLower)) continue;
-        seenNames.add(nameLower);
-
-        final phone = tags['phone'] ??
-            tags['contact:phone'] ??
-            tags['contact:mobile'] ??
-            'Tidak tersedia';
-
-        // Koordinat: node langsung punya lat/lon, way/relation punya center
-        double? lat;
-        double? lon;
-        if (el['lat'] != null && el['lon'] != null) {
-          lat = (el['lat'] as num).toDouble();
-          lon = (el['lon'] as num).toDouble();
-        } else if (el['center'] != null) {
-          lat = (el['center']['lat'] as num).toDouble();
-          lon = (el['center']['lon'] as num).toDouble();
-        }
-        if (lat == null || lon == null) continue;
-
-        // Susun alamat dari tag yang tersedia
-        final addressParts = <String>[];
-        if (tags['addr:street'] != null) addressParts.add(tags['addr:street']);
-        if (tags['addr:housenumber'] != null) addressParts.add('No. ${tags['addr:housenumber']}');
-        if (tags['addr:village'] != null) addressParts.add(tags['addr:village']);
-        if (tags['addr:suburb'] != null) addressParts.add(tags['addr:suburb']);
-        if (tags['addr:city'] != null) addressParts.add(tags['addr:city']);
-        if (tags['addr:full'] != null && addressParts.isEmpty) {
-          addressParts.add(tags['addr:full']);
-        }
-        final address = addressParts.isNotEmpty
-            ? addressParts.join(', ')
-            : 'Alamat tidak tersedia';
-
-        final double distMeters = Geolocator.distanceBetween(
-          center.latitude, center.longitude, lat, lon,
-        );
-
-        fetchedList.add(_RumahSakit(
-          nama: name.toString().trim(),
-          jarak: '${(distMeters / 1000).toStringAsFixed(2)} KM',
-          jarakMeters: distMeters,
-          alamat: address,
-          telepon: phone,
-          lokasi: LatLng(lat, lon),
-        ));
-      }
-
-      fetchedList.sort((a, b) => a.jarakMeters.compareTo(b.jarakMeters));
-      debugPrint('Total rumah sakit valid: ${fetchedList.length}');
+      final parsed = _parseOverpassElements(elements, center);
 
       if (mounted) {
         setState(() {
-          _daftarRumahSakit = fetchedList.take(25).toList();
+          _daftarRumahSakit = parsed.take(30).toList();
           _isLoadingHospitals = false;
-          if (fetchedList.isEmpty) {
-            _errorMessage = 'Tidak ditemukan fasilitas kesehatan dalam radius 20KM.\nCoba pindah lokasi atau cek koneksi internet.';
+          if (parsed.isEmpty) {
+            _errorMessage = 'Tidak ditemukan fasilitas kesehatan dalam radius 15KM.';
+          }
+        });
+      }
+
+      return parsed.isNotEmpty;
+    } catch (e) {
+      debugPrint('Overpass parse error: $e');
+      return false;
+    }
+  }
+
+  /// Parse elemen dari Overpass API response
+  List<_RumahSakit> _parseOverpassElements(List elements, LatLng center) {
+    final List<_RumahSakit> fetchedList = [];
+    final Set<String> seenKeys = {};
+    int unnamedCounter = 0;
+
+    for (var el in elements) {
+      final tags = el['tags'] as Map<String, dynamic>? ?? {};
+
+      // Koordinat: node punya lat/lon, way/relation punya center
+      double? lat;
+      double? lon;
+      if (el['lat'] != null && el['lon'] != null) {
+        lat = (el['lat'] as num).toDouble();
+        lon = (el['lon'] as num).toDouble();
+      } else if (el['center'] != null) {
+        lat = (el['center']['lat'] as num?)?.toDouble();
+        lon = (el['center']['lon'] as num?)?.toDouble();
+      }
+      if (lat == null || lon == null) continue;
+
+      // Ambil nama (coba beberapa tag)
+      String name = (tags['name'] ??
+              tags['name:id'] ??
+              tags['name:en'] ??
+              tags['official_name'] ??
+              tags['brand'] ??
+              tags['operator'] ??
+              '')
+          .toString()
+          .trim();
+
+      // Jika tidak ada nama, buat nama fallback dari tipe faskes
+      if (name.isEmpty) {
+        final amenity = tags['amenity']?.toString() ?? tags['healthcare']?.toString() ?? 'faskes';
+        final typeLabel = {
+              'hospital': 'Rumah Sakit',
+              'clinic': 'Klinik',
+              'doctors': 'Praktik Dokter',
+            }[amenity] ??
+            'Faskes';
+        unnamedCounter++;
+        name = '$typeLabel #$unnamedCounter';
+      }
+
+      // Deduplicate berdasarkan koordinat (bukan nama, karena beda cabang bisa sama nama)
+      final coordKey = '${lat.toStringAsFixed(4)}_${lon.toStringAsFixed(4)}';
+      if (seenKeys.contains(coordKey)) continue;
+      seenKeys.add(coordKey);
+
+      final phone = tags['phone'] ??
+          tags['contact:phone'] ??
+          tags['contact:mobile'] ??
+          'Tidak tersedia';
+
+      // Susun alamat dari tag yang tersedia
+      final addressParts = <String>[];
+      if (tags['addr:street'] != null) addressParts.add(tags['addr:street']);
+      if (tags['addr:housenumber'] != null) {
+        addressParts.add('No. ${tags['addr:housenumber']}');
+      }
+      if (tags['addr:village'] != null) addressParts.add(tags['addr:village']);
+      if (tags['addr:suburb'] != null) addressParts.add(tags['addr:suburb']);
+      if (tags['addr:city'] != null) addressParts.add(tags['addr:city']);
+      if (tags['addr:full'] != null && addressParts.isEmpty) {
+        addressParts.add(tags['addr:full']);
+      }
+      final address = addressParts.isNotEmpty
+          ? addressParts.join(', ')
+          : 'Alamat tidak tersedia';
+
+      final double distMeters = Geolocator.distanceBetween(
+        center.latitude,
+        center.longitude,
+        lat,
+        lon,
+      );
+
+      fetchedList.add(_RumahSakit(
+        nama: name,
+        jarak: '${(distMeters / 1000).toStringAsFixed(2)} KM',
+        jarakMeters: distMeters,
+        alamat: address,
+        telepon: phone.toString(),
+        lokasi: LatLng(lat, lon),
+      ));
+    }
+
+    fetchedList.sort((a, b) => a.jarakMeters.compareTo(b.jarakMeters));
+    debugPrint('Total faskes valid dari Overpass: ${fetchedList.length}');
+    return fetchedList;
+  }
+
+  /// Fallback: Fetch dari Nominatim API jika Overpass gagal/down
+  Future<void> _fetchFromNominatim(LatLng center) async {
+    try {
+      final List<_RumahSakit> allResults = [];
+
+      // Cari beberapa tipe faskes
+      for (final keyword in ['hospital', 'clinic', 'dokter']) {
+        final url = Uri.parse(
+          'https://nominatim.openstreetmap.org/search'
+          '?q=$keyword'
+          '&format=json'
+          '&limit=15'
+          '&viewbox=${center.longitude - 0.15},${center.latitude + 0.15},'
+          '${center.longitude + 0.15},${center.latitude - 0.15}'
+          '&bounded=1'
+          '&addressdetails=1',
+        );
+
+        final response = await http.get(url, headers: {
+          'User-Agent': 'HealthMonitorApp/1.0',
+        }).timeout(const Duration(seconds: 15));
+
+        if (response.statusCode == 200) {
+          final List results = json.decode(response.body);
+          debugPrint('Nominatim "$keyword": ${results.length} results');
+
+          for (var el in results) {
+            final lat = double.tryParse(el['lat']?.toString() ?? '');
+            final lon = double.tryParse(el['lon']?.toString() ?? '');
+            if (lat == null || lon == null) continue;
+
+            final String name = (el['display_name'] ?? '').toString().split(',').first.trim();
+            if (name.isEmpty) continue;
+
+            final addr = el['address'] as Map<String, dynamic>? ?? {};
+            final addressParts = <String>[];
+            if (addr['road'] != null) addressParts.add(addr['road']);
+            if (addr['suburb'] != null) addressParts.add(addr['suburb']);
+            if (addr['city'] != null) addressParts.add(addr['city']);
+            final address = addressParts.isNotEmpty
+                ? addressParts.join(', ')
+                : 'Alamat tidak tersedia';
+
+            final double distMeters = Geolocator.distanceBetween(
+              center.latitude, center.longitude, lat, lon,
+            );
+
+            allResults.add(_RumahSakit(
+              nama: name,
+              jarak: '${(distMeters / 1000).toStringAsFixed(2)} KM',
+              jarakMeters: distMeters,
+              alamat: address,
+              telepon: 'Tidak tersedia',
+              lokasi: LatLng(lat, lon),
+            ));
+          }
+        }
+
+        // Jeda 1 detik agar tidak di-rate-limit oleh Nominatim
+        await Future.delayed(const Duration(seconds: 1));
+      }
+
+      // Deduplicate berdasarkan koordinat
+      final Set<String> seenKeys = {};
+      final deduped = <_RumahSakit>[];
+      for (final rs in allResults) {
+        final key = '${rs.lokasi.latitude.toStringAsFixed(4)}_${rs.lokasi.longitude.toStringAsFixed(4)}';
+        if (!seenKeys.contains(key)) {
+          seenKeys.add(key);
+          deduped.add(rs);
+        }
+      }
+
+      deduped.sort((a, b) => a.jarakMeters.compareTo(b.jarakMeters));
+      debugPrint('Total faskes valid dari Nominatim: ${deduped.length}');
+
+      if (mounted) {
+        setState(() {
+          _daftarRumahSakit = deduped.take(25).toList();
+          _isLoadingHospitals = false;
+          if (deduped.isEmpty) {
+            _errorMessage = 'Tidak ditemukan fasilitas kesehatan.\nCoba pindah lokasi atau cek koneksi internet.';
           }
         });
       }
     } catch (e) {
-      debugPrint('Parse error: $e');
+      debugPrint('Nominatim error: $e');
       if (mounted) {
         setState(() {
-          _errorMessage = 'Gagal memproses data peta: $e';
+          _errorMessage = 'Gagal mencari fasilitas kesehatan: $e';
           _isLoadingHospitals = false;
         });
       }

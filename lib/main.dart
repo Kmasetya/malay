@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:lomba/src/core/alarm_background_service.dart';
 import 'package:lomba/src/core/navbar.dart';
 import 'package:lomba/src/core/notification_service.dart';
@@ -14,6 +15,12 @@ void main() async {
     AlarmBackgroundService.initForegroundTask();
     await NotificationService.init();
   }
+
+  // Inisialisasi Supabase
+  await Supabase.initialize(
+    url: 'https://xwpvytyysrhjmrhawvet.supabase.co',
+    anonKey: 'sb_publishable_OjVA98e6eWWV9s8lKSCplw_rN66oviT',
+  );
 
   runApp(const MyApp());
 }

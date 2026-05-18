@@ -37,7 +37,13 @@ class _HomePageState extends State<HomePage>
   }
 
   void _onIoTUpdate() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(() {});
+        }
+      });
+    }
   }
 
   @override
@@ -46,6 +52,7 @@ class _HomePageState extends State<HomePage>
     _waveAnimController.dispose();
     super.dispose();
   }
+
 
   @override
   Widget build(BuildContext context) {
@@ -125,6 +132,43 @@ class _HomePageState extends State<HomePage>
         ),
       ),
     );
+  }
+
+  // ==================== HELPERS ====================
+  String _formatScanTime(DateTime? dt) {
+    if (dt == null) return 'Never';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 30) return 'Just now';
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  String _formatScanTimeOxygen(DateTime? dt) {
+    if (dt == null) return 'Never';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 40) return 'Just now';
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  String _formatScanTimeBP(DateTime? dt) {
+    if (dt == null) return 'Never';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 90) return 'Just now';
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  String _formatScanTimeAll(DateTime? dt) {
+    if (dt == null) return 'Never';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 180) return 'Just now';
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    return '$h:$m';
   }
 
   // ==================== HEADER ====================
@@ -280,6 +324,11 @@ class _HomePageState extends State<HomePage>
         : 'mmHg';
     final bpStatus = data.bpStatus;
 
+    //all scan
+    final lastHeartScan = data.lastHeartScan;
+    final lastBloodPressureScan = data.lastBloodPressureScan;
+    final lastOxygenScan = data.lastOxygenScan;
+
     return SizedBox(
       height: 170,
       child: ListView(
@@ -296,6 +345,7 @@ class _HomePageState extends State<HomePage>
             lineColor: const Color(0xFFFF9B57),
             fillColor: const Color(0xFFFFF0E6),
             measureType: 'heart',
+            lastScan: _formatScanTimeOxygen(lastOxygenScan),
           ),
           const SizedBox(width: 12),
           _buildMedicationCard(
@@ -313,6 +363,7 @@ class _HomePageState extends State<HomePage>
             lineColor: const Color(0xFFEF5350),
             fillColor: const Color(0xFFFFE0E0),
             measureType: 'heart',
+            lastScan: _formatScanTimeOxygen(lastHeartScan),
           ),
           const SizedBox(width: 12),
           _buildMedicationCard(
@@ -330,6 +381,28 @@ class _HomePageState extends State<HomePage>
             lineColor: const Color(0xFF42A5F5),
             fillColor: const Color(0xFFE3F2FD),
             measureType: 'bp',
+            lastScan: _formatScanTimeBP(lastBloodPressureScan),
+          ),
+          const SizedBox(width: 12),
+          _buildMedicationCard(
+            icon: '',
+            iconWidget: const Icon(
+              Icons.monitor_heart,
+              color: Color(0xFF67B5C6),
+              size: 20,
+            ),
+            iconBgColor: const Color(0xFFE0F7FA),
+            title: 'All Scan',
+            value: 'Full',
+            unit: 'Scan',
+            status:
+                _iotService.isMeasuring && _iotService.measuringType == 'all'
+                ? 'Busy'
+                : 'Ready',
+            lineColor: const Color(0xFF67B5C6),
+            fillColor: const Color(0xFFE0F7FA),
+            measureType: 'all',
+            lastScan: _formatScanTimeAll(lastBloodPressureScan),
           ),
         ],
       ),
@@ -347,6 +420,7 @@ class _HomePageState extends State<HomePage>
     required Color lineColor,
     required Color fillColor,
     String? measureType,
+    String lastScan = 'Never',
   }) {
     final bool connected = _iotService.isConnected;
     final bool isActive =
@@ -460,14 +534,28 @@ class _HomePageState extends State<HomePage>
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    isActive ? 'Mengukur...' : title,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: isActive ? lineColor : const Color(0xFF5A5A5A),
-                    ),
-                    overflow: TextOverflow.ellipsis,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        isActive ? 'Mengukur...' : title,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: isActive ? lineColor : const Color(0xFF5A5A5A),
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (!isActive)
+                        Text(
+                          'Last: $lastScan',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Colors.grey[400],
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 // Tap indicator saat connected
@@ -565,46 +653,6 @@ class _HomePageState extends State<HomePage>
       ),
       child: Column(
         children: [
-          // Gender bar
-          SizedBox(
-            height: 36,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _gender.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (context, index) {
-                final bool isSelected = index == _selectedGender;
-                return GestureDetector(
-                  onTap: () => setState(() => _selectedGender = index),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? const Color(0xFFFF9B57)
-                          : const Color(0xFFF5F5F5),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      _gender[index],
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: isSelected
-                            ? Colors.white
-                            : const Color(0xFF9E9E9E),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 16),
-
           // Labels
           const Row(
             children: [
@@ -650,6 +698,9 @@ class _HomePageState extends State<HomePage>
                     const Color(0xFFFF9800),
                   ],
                   measureType: 'grip_l',
+                  lastScan: _formatScanTime(
+                    _iotService.sensorData.lastGripLeftScan,
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
@@ -664,6 +715,9 @@ class _HomePageState extends State<HomePage>
                     const Color(0xFFFF7043),
                   ],
                   measureType: 'grip_r',
+                  lastScan: _formatScanTime(
+                    _iotService.sensorData.lastGripRightScan,
+                  ),
                 ),
               ),
             ],
@@ -678,6 +732,7 @@ class _HomePageState extends State<HomePage>
     String? label,
     required List<Color> gradientColors,
     String? measureType,
+    String lastScan = 'Never',
   }) {
     final bool connected = _iotService.isConnected;
     final bool isActive =
@@ -782,13 +837,26 @@ class _HomePageState extends State<HomePage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    isActive ? 'Measuring...' : (label ?? 'Grip'),
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white.withOpacity(0.9),
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        isActive ? 'Measuring...' : (label ?? 'Grip'),
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white.withOpacity(0.9),
+                        ),
+                      ),
+                      if (!isActive)
+                        Text(
+                          lastScan,
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Colors.white.withOpacity(0.5),
+                          ),
+                        ),
+                    ],
                   ),
                   const Spacer(),
                   Row(

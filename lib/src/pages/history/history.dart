@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lomba/src/core/database_helper.dart';
 import 'package:lomba/src/models/scan_result_model.dart';
 import 'package:lomba/src/models/health_record_model.dart';
+import 'package:lomba/src/core/iot_service.dart';
 
 class HistoryPage extends StatefulWidget {
   const HistoryPage({super.key});
@@ -19,6 +20,23 @@ class _HistoryPageState extends State<HistoryPage> {
   void initState() {
     super.initState();
     _loadData();
+    IoTService.instance.addListener(_onIoTUpdate);
+  }
+
+  @override
+  void dispose() {
+    IoTService.instance.removeListener(_onIoTUpdate);
+    super.dispose();
+  }
+
+  void _onIoTUpdate() {
+    if (mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _loadData();
+        }
+      });
+    }
   }
 
   Future<void> _loadData() async {
@@ -57,8 +75,12 @@ class _HistoryPageState extends State<HistoryPage> {
     // Sort items within each date by time (latest first)
     for (final date in grouped.keys) {
       grouped[date]!.sort((a, b) {
-        String timeA = (a is ScanResultModel) ? a.createdAt : (a as HealthRecordModel).recordDate;
-        String timeB = (b is ScanResultModel) ? b.createdAt : (b as HealthRecordModel).recordDate;
+        String timeA = (a is ScanResultModel)
+            ? a.createdAt
+            : (a as HealthRecordModel).recordDate;
+        String timeB = (b is ScanResultModel)
+            ? b.createdAt
+            : (b as HealthRecordModel).recordDate;
         return timeB.compareTo(timeA); // Terbaru di atas (DESC)
       });
     }
